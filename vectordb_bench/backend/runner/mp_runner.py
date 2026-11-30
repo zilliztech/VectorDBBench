@@ -49,8 +49,14 @@ class MultiProcessingSearchRunner:
         payload_profile: PayloadProfile = PayloadProfile.IDS_ONLY,
         tenant_labels: list[str] | None = None,
         workload_kind: WorkloadKind = WorkloadKind.VECTOR,
+        nq: int = 1,
     ):
         self.db = db
+        if nq < 1:
+            raise ValueError("nq must be positive")
+        if nq > 1 and (workload_kind != WorkloadKind.VECTOR or not db.supports_batch_search):
+            raise NotImplementedError("nq > 1 requires a backend with batch vector search support")
+        self.nq = nq
         self.k = k
         self.filters = filters
         self.workload_kind = workload_kind
@@ -93,16 +99,19 @@ class MultiProcessingSearchRunner:
             msg = f"Unsupported search workload: {self.workload_kind}"
             raise NotImplementedError(msg)
 
-    def _search_embedding(self, emb: list[float], tenant: str | None = None) -> list[int]:
+    def _search_embedding(
+        self, emb: list[float] | list[list[float]], tenant: str | None = None
+    ) -> list[int] | list[list[int]]:
+        search = self.db.search_embedding if self.nq == 1 else self.db.search_embeddings
         if tenant is None:
             if self.payload_profile == PayloadProfile.IDS_ONLY:
-                return self.db.search_embedding(emb, self.k)
-            return self.db.search_embedding(emb, self.k, payload_profile=self.payload_profile)
+                return search(emb, self.k)
+            return search(emb, self.k, payload_profile=self.payload_profile)
         if self.payload_profile == PayloadProfile.IDS_ONLY:
-            return self.db.search_embedding(emb, self.k, tenant=tenant)
-        return self.db.search_embedding(emb, self.k, payload_profile=self.payload_profile, tenant=tenant)
+            return search(emb, self.k, tenant=tenant)
+        return search(emb, self.k, payload_profile=self.payload_profile, tenant=tenant)
 
-    def _search_once(self, query: list[float] | str, tenant_rng: random.Random | None = None):
+    def _search_once(self, query: list[float] | list[list[float]] | str, tenant_rng: random.Random | None = None):
         if self.workload_kind == WorkloadKind.FULL_TEXT:
             if self.payload_profile == PayloadProfile.IDS_ONLY:
                 return self._search_func(query, self.k)
@@ -112,14 +121,32 @@ class MultiProcessingSearchRunner:
             if tenant_rng is not None and self.tenant_labels
             else None
         )
-        return self._search_func(query, tenant=tenant)
+        results = self._search_func(query, tenant=tenant)
+        if self.nq > 1 and len(results) != len(query):
+            raise RuntimeError("Batch search must return one result list per query")
+        return results
+
+    def _query_at(self, test_data: list, idx: int):
+        if self.nq == 1:
+            return test_data[idx]
+        # Wrap around to keep every throughput request at exactly nq vectors.
+        return [test_data[(idx + offset) % len(test_data)] for offset in range(self.nq)]
 
     def search(
         self,
         test_data: list[list[float]],
         q: mp.Queue,
         cond: mp.Condition,
-    ) -> tuple[int, float]:
+    ) -> tuple[int, float, list[float]]:
+        count, total_dur, latencies, _ = self._search_with_finish_time(test_data, q, cond)
+        return count, total_dur, latencies
+
+    def _search_with_finish_time(
+        self,
+        test_data: list[list[float]],
+        q: mp.Queue,
+        cond: mp.Condition,
+    ) -> tuple[int, float, list[float], float]:
         # sync all process
         q.put(1)
         with cond:
@@ -141,14 +168,14 @@ class MultiProcessingSearchRunner:
             while time.perf_counter() < start_time + self.duration:
                 s = time.perf_counter()
                 try:
-                    self._search_once(test_data[idx], tenant_rng=tenant_rng)
-                    count += 1
+                    self._search_once(self._query_at(test_data, idx), tenant_rng=tenant_rng)
+                    count += self.nq
                     latencies.append(time.perf_counter() - s)
                 except Exception as e:
                     log.warning(f"VectorDB search_embedding error: {e}")
 
                 # loop through the test data
-                idx = idx + 1 if idx < num - 1 else 0
+                idx = (idx + self.nq) % num
 
                 if count % 500 == 0:
                     log.debug(
@@ -156,13 +183,15 @@ class MultiProcessingSearchRunner:
                         f"search_count: {count}, latest_latency={time.perf_counter()-s}"
                     )
 
+            finished_at = time.perf_counter()
+
         total_dur = round(time.perf_counter() - start_time, 4)
         log.info(
             f"{mp.current_process().name:16} search {self.duration}s: "
             f"actual_dur={total_dur}s, count={count}, qps in this process: {round(count / total_dur, 4):3}"
         )
 
-        return (count, total_dur, latencies)
+        return (count, total_dur, latencies, finished_at)
 
     @staticmethod
     def get_mp_context():
@@ -187,7 +216,9 @@ class MultiProcessingSearchRunner:
                         max_workers=conc,
                     ) as executor:
                         log.info(f"Start search {self.duration}s in concurrency {conc}, filters: {self.filters}")
-                        future_iter = [executor.submit(self.search, self.test_data, q, cond) for i in range(conc)]
+                        future_iter = [
+                            executor.submit(self._search_with_finish_time, self.test_data, q, cond) for i in range(conc)
+                        ]
                         # Sync all processes
                         self._wait_for_queue_fill(q, size=conc)
 
@@ -197,9 +228,12 @@ class MultiProcessingSearchRunner:
 
                         start = time.perf_counter()
                         all_count = sum([r.result()[0] for r in future_iter])
+                        # The workers stop their clocks before returning their results.
+                        finished_at = max(r.result()[3] for r in future_iter)
+                        cost = finished_at - start
                         latencies = sum([r.result()[2] for r in future_iter], start=[])
                         latency_p99, latency_p95, latency_p50, latency_avg = self._latency_summary(latencies)
-                        cost = time.perf_counter() - start
+                        result_processing_dur = time.perf_counter() - finished_at
 
                         qps = round(all_count / cost, 4)
                         conc_num_list.append(conc)
@@ -209,6 +243,7 @@ class MultiProcessingSearchRunner:
                         conc_latency_avg_list.append(latency_avg)
                         conc_latency_p50_list.append(latency_p50)
                         log.info(f"End search in concurrency {conc}: dur={cost}s, total_count={all_count}, qps={qps}")
+                        log.info(f"Result processing in concurrency {conc}: dur={result_processing_dur}s")
 
                 if qps > max_qps:
                     max_qps = qps
@@ -397,8 +432,8 @@ class MultiProcessingSearchRunner:
     ) -> tuple[int, int, dict]:
         """
         Returns:
-            int: successful requests count
-            int: failed requests count
+            int: successful query vectors count (requests for full-text search)
+            int: failed query vectors count (requests for full-text search)
             dict: latency statistics with p99, p95, p50, avg, count (computed via HDR Histogram)
         """
         # sync all process
@@ -419,20 +454,20 @@ class MultiProcessingSearchRunner:
             while time.perf_counter() < start_time + dur:
                 s = time.perf_counter()
                 try:
-                    self._search_once(test_data[idx])
-                    success_count += 1
+                    self._search_once(self._query_at(test_data, idx))
+                    success_count += self.nq
                     latency_us = int((time.perf_counter() - s) * US_TO_SECONDS)
                     histogram.record_value(max(HDR_HISTOGRAM_MIN_US, min(latency_us, HDR_HISTOGRAM_MAX_US)))
                 except Exception as e:
-                    failed_cnt += 1
+                    failed_cnt += self.nq
                     # reduce log
-                    if failed_cnt <= 3:
+                    if failed_cnt <= 3 * self.nq:
                         log.warning(f"VectorDB search_embedding error: {e}")
                     else:
                         log.debug(f"VectorDB search_embedding error: {e}")
 
                 # loop through the test data
-                idx = idx + 1 if idx < num - 1 else 0
+                idx = (idx + self.nq) % num
 
                 if success_count % 500 == 0:
                     log.debug(
