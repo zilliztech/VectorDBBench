@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 from click.testing import CliRunner
 from pytest import MonkeyPatch
 
@@ -141,6 +142,7 @@ def test_turbopuffer_multitenant_optimize_skips_base_namespace_by_default(
     monkeypatch: MonkeyPatch,
 ) -> None:
     warmed = []
+    hinted = []
 
     class FakeNamespace:
         def __init__(self, name: str):
@@ -148,16 +150,28 @@ def test_turbopuffer_multitenant_optimize_skips_base_namespace_by_default(
 
         def hint_cache_warm(self):
             warmed.append(self.name)
+            return SimpleNamespace(status="ACCEPTED", message="cache warm hint accepted")
+
+        def metadata(self):
+            return SimpleNamespace(index=SimpleNamespace(status="up-to-date", unindexed_bytes=0))
 
     class FakeClient:
         def namespace(self, name: str):
             return FakeNamespace(name)
 
+    def fake_hint_read_only(api_key, region, namespace, api_base_url=None):
+        hinted.append(namespace)
+        return {"status": "accepted"}
+
     monkeypatch.setattr(turbopuffer_client.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(turbopuffer_client, "namespace_hint_read_only_request", fake_hint_read_only)
     db = object.__new__(TurboPuffer)
     db.client = FakeClient()
     db.ns = FakeNamespace("base")
     db.namespace = "base"
+    db.api_key = "secret"
+    db.region = "aws-us-west-2"
+    db.api_base_url = None
     db.multitenant_namespace_prefix = "mt_"
     db.multitenant_tenant_labels = ["tenant_0000", "tenant_0001"]
     db._ns_cache = {}
@@ -166,12 +180,14 @@ def test_turbopuffer_multitenant_optimize_skips_base_namespace_by_default(
     db.optimize()
 
     assert warmed == []
+    assert hinted == ["mt_tenant_0000", "mt_tenant_0001"]
 
 
 def test_turbopuffer_multitenant_optimize_can_warm_all_tenant_namespaces(
     monkeypatch: MonkeyPatch,
 ) -> None:
     warmed = []
+    hinted = []
 
     class FakeNamespace:
         def __init__(self, name: str):
@@ -179,16 +195,28 @@ def test_turbopuffer_multitenant_optimize_can_warm_all_tenant_namespaces(
 
         def hint_cache_warm(self):
             warmed.append(self.name)
+            return SimpleNamespace(status="ACCEPTED", message="cache warm hint accepted")
+
+        def metadata(self):
+            return SimpleNamespace(index=SimpleNamespace(status="up-to-date", unindexed_bytes=0))
 
     class FakeClient:
         def namespace(self, name: str):
             return FakeNamespace(name)
 
+    def fake_hint_read_only(api_key, region, namespace, api_base_url=None):
+        hinted.append(namespace)
+        return {"status": "accepted"}
+
     monkeypatch.setattr(turbopuffer_client.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(turbopuffer_client, "namespace_hint_read_only_request", fake_hint_read_only)
     db = object.__new__(TurboPuffer)
     db.client = FakeClient()
     db.ns = FakeNamespace("base")
     db.namespace = "base"
+    db.api_key = "secret"
+    db.region = "aws-us-west-2"
+    db.api_base_url = None
     db.multitenant_namespace_prefix = "mt_"
     db.multitenant_tenant_labels = ["tenant_0000", "tenant_0001"]
     db._ns_cache = {}
@@ -196,7 +224,8 @@ def test_turbopuffer_multitenant_optimize_can_warm_all_tenant_namespaces(
 
     db.optimize()
 
-    assert warmed == ["mt_tenant_0000", "mt_tenant_0001"]
+    assert warmed == ["mt_tenant_0000", "mt_tenant_0000", "mt_tenant_0001", "mt_tenant_0001"]
+    assert hinted == ["mt_tenant_0000", "mt_tenant_0001"]
 
 
 def test_turbopuffer_cli_skips_multitenant_pin_namespaces_during_dry_run(
@@ -336,3 +365,71 @@ def test_turbopuffer_fts_insert_declares_filter_id_filterable() -> None:
             "disable_backpressure": False,
         }
     ]
+
+
+def test_turbopuffer_warm_cache_polls_until_not_already_warming(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    responses = iter(
+        [
+            SimpleNamespace(status="ACCEPTED", message="cache warm hint accepted"),
+            SimpleNamespace(status="ACCEPTED", message="cache is already warming"),
+            SimpleNamespace(status="ACCEPTED", message="cache is already warming"),
+            SimpleNamespace(status="ACCEPTED", message="cache warm hint accepted"),
+        ]
+    )
+    calls = 0
+    sleeps = []
+
+    class FakeNamespace:
+        def hint_cache_warm(self):
+            nonlocal calls
+            calls += 1
+            return next(responses)
+
+    monkeypatch.setattr(turbopuffer_client.time, "sleep", sleeps.append)
+
+    TurboPuffer._warm_cache(FakeNamespace())
+
+    assert calls == 4
+    assert sleeps == [5, 5, 5]
+
+
+def test_turbopuffer_wait_for_index_times_out(monkeypatch: MonkeyPatch) -> None:
+    assert turbopuffer_client.INDEX_TIMEOUT == 24 * 60 * 60
+    now = [0.0]
+
+    def fake_sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    class FakeNamespace:
+        def metadata(self):
+            return SimpleNamespace(index=SimpleNamespace(status="updating", unindexed_bytes=1234))
+
+    monkeypatch.setattr(turbopuffer_client.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(turbopuffer_client.time, "sleep", fake_sleep)
+
+    with pytest.raises(TimeoutError, match="index"):
+        TurboPuffer._wait_for_index(FakeNamespace(), timeout=20)
+
+    assert now[0] == 20
+
+
+def test_turbopuffer_warm_cache_times_out(monkeypatch: MonkeyPatch) -> None:
+    assert turbopuffer_client.WARM_CACHE_TIMEOUT == 45 * 60
+    now = [0.0]
+
+    def fake_sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    class FakeNamespace:
+        def hint_cache_warm(self):
+            return SimpleNamespace(status="ACCEPTED", message="cache is already warming")
+
+    monkeypatch.setattr(turbopuffer_client.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(turbopuffer_client.time, "sleep", fake_sleep)
+
+    with pytest.raises(TimeoutError, match="cache warming"):
+        TurboPuffer._warm_cache(FakeNamespace(), timeout=15)
+
+    assert now[0] == 15
