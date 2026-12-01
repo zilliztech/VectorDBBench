@@ -74,6 +74,19 @@ def test_oss_opensearch_cli_propagates_metric_type(monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert captured["db_case_config"].metric_type_name == "cosine"
+    assert captured["db_case_config"].knn_derived_source_enabled is False
+
+
+@pytest.mark.parametrize(("flag", "expected"), [("--knn-derived-source-enabled", True), ("--no-knn-derived-source-enabled", False)])
+def test_oss_opensearch_cli_propagates_knn_derived_source_enabled(monkeypatch, flag, expected):
+    captured = {}
+    monkeypatch.setattr(oss_opensearch_cli, "run", lambda **kwargs: captured.update(kwargs))
+    result = CliRunner().invoke(
+        oss_opensearch_cli.OSSOpenSearch,
+        ["--host", "localhost", "--m", "30", "--ef-construction", "360", "--ef-search", "100", flag, "--dry-run"],
+    )
+    assert result.exit_code == 0, result.output
+    assert captured["db_case_config"].knn_derived_source_enabled is expected
 
 
 def test_oss_opensearch_fts_config_supports_bm25_similarity():

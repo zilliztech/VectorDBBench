@@ -142,6 +142,16 @@ class OSSOpenSearchTypedDict(TypedDict):
         ),
     ]
 
+    knn_derived_source_enabled: Annotated[
+        bool,
+        click.option(
+            "--knn-derived-source-enabled/--no-knn-derived-source-enabled",
+            default=False,
+            show_default=True,
+            help="Enable k-NN derived source for OpenSearch 3.0+",
+        ),
+    ]
+
 
 class OSSOpenSearchHNSWTypedDict(CommonTypedDict, OSSOpenSearchTypedDict, HNSWFlavor1): ...
 
@@ -177,6 +187,7 @@ def OSSOpenSearch(**parameters: Unpack[OSSOpenSearchHNSWTypedDict]):
             quantization_type=OSSOpenSearchQuantization(parameters["quantization_type"]),
             confidence_interval=parameters["confidence_interval"],
             clip=parameters["clip"],
+            knn_derived_source_enabled=parameters["knn_derived_source_enabled"],
         )
 
     run(
