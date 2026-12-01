@@ -111,3 +111,34 @@ def test_cli_leaves_fts_bm25_defaults_when_options_are_omitted():
     assert selected.bm25_k1 is None
     assert selected.bm25_b is None
     assert selected.rank_properties() == []
+
+
+def test_elastic_cloud_cli_and_client_honor_index_name(monkeypatch):
+    import sys
+    import types
+    from click.testing import CliRunner
+    from vectordb_bench.backend.clients.elastic_cloud import cli as es_cli
+    from vectordb_bench.backend.clients.elastic_cloud.config import ElasticCloudFtsConfig
+
+    captured = {}
+    monkeypatch.setattr(es_cli, "run", lambda **kwargs: captured.update(kwargs))
+    result = CliRunner().invoke(
+        es_cli.ElasticCloudHNSW,
+        ["--host", "localhost", "--password", "", "--index-name", "msmarco_8_8m", "--dry-run"],
+    )
+    assert result.exit_code == 0, result.output
+    db_dict = captured["db_config"].to_dict()
+    assert db_dict["index_name"] == "msmarco_8_8m"
+
+    seen_client_kwargs = {}
+    fake_es = types.SimpleNamespace(
+        Elasticsearch=lambda **kwargs: seen_client_kwargs.update(kwargs) or types.SimpleNamespace(),
+        helpers=types.SimpleNamespace(bulk=lambda *args, **kwargs: None),
+    )
+    monkeypatch.setitem(sys.modules, "elasticsearch", fake_es)
+    monkeypatch.setitem(sys.modules, "elasticsearch.helpers", fake_es.helpers)
+    from vectordb_bench.backend.clients.elastic_cloud.elastic_cloud import ElasticCloud
+
+    client = ElasticCloud(dim=0, db_config=db_dict, db_case_config=ElasticCloudFtsConfig(), drop_old=False)
+    assert client.indice == "msmarco_8_8m"
+    assert "index_name" not in seen_client_kwargs

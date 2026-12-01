@@ -21,6 +21,7 @@ class ElasticCloudConfig(DBConfig, BaseModel):
     password: SecretStr | None = None
     use_ssl: bool = False
     verify_certs: bool = True
+    index_name: str = "vdb_bench_indice"
 
     @model_validator(mode="after")
     def _check_connection_target(self) -> "ElasticCloudConfig":
@@ -38,10 +39,13 @@ class ElasticCloudConfig(DBConfig, BaseModel):
             if not self.password:
                 msg = "password is required when cloud_id is set"
                 raise ValueError(msg)
-            return {
+            config = {
                 "cloud_id": self.cloud_id.get_secret_value(),
                 "basic_auth": (self._auth_user(), self.password.get_secret_value()),
             }
+            if self.index_name != "vdb_bench_indice":
+                config["index_name"] = self.index_name
+            return config
 
         if not self.host:
             msg = "Either cloud_id or host must be set"
@@ -63,6 +67,8 @@ class ElasticCloudConfig(DBConfig, BaseModel):
         elif self.user_name or (self.user and self.user != "elastic"):
             msg = "password is required when user_name is set"
             raise ValueError(msg)
+        if self.index_name != "vdb_bench_indice":
+            config["index_name"] = self.index_name
         return config
 
 
