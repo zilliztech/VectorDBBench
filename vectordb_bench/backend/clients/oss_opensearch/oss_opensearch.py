@@ -111,12 +111,14 @@ class BulkInsertManager:
 
         insert_data: list[dict[str, Any]] = []
         for i in range(len(embeddings)):
-            index_data = {"index": {"_index": self.index_name, id_col_name: metadata[i]}}
+            index_data = {"index": {"_index": self.index_name, "_id": metadata[i]}}
             if with_scalar_labels and self.case_config.use_routing and labels_data:
                 index_data["routing"] = labels_data[i]
             insert_data.append(index_data)
 
             other_data = {vector_col_name: embeddings[i]}
+            if id_col_name != "_id":
+                other_data[id_col_name] = metadata[i]
             if with_scalar_labels and labels_data:
                 other_data[label_col_name] = labels_data[i]
             insert_data.append(other_data)
@@ -143,14 +145,19 @@ class SearchQueryBuilder:
         self.vector_col_name = vector_col_name
 
     def build_knn_query(
-        self, query_vector: list[float], k: int, filter_clause: dict[str, Any] | None = None
+        self,
+        query_vector: list[float],
+        k: int,
+        filter_clause: dict[str, Any] | None = None,
+        include_method_parameters: bool = True,
     ) -> dict[str, Any]:
         """Build a KNN query with optional filtering."""
         knn_config: dict[str, Any] = {
             "vector": query_vector,
             "k": k,
-            "method_parameters": self.case_config.search_param(),
         }
+        if include_method_parameters:
+            knn_config["method_parameters"] = self.case_config.search_param()
 
         if filter_clause:
             knn_config["filter"] = filter_clause
@@ -209,9 +216,11 @@ class OSSOpenSearch(VectorDB):
         self.dim = dim
         self.db_config = dict(db_config)
         configured_index_name = self.db_config.pop("index_name", None)
+        configured_id_col_name = self.db_config.pop("id_col_name", None)
         self.case_config = db_case_config
         self.index_name = configured_index_name or index_name
-        self.id_col_name = id_col_name
+        self.id_col_name = configured_id_col_name or id_col_name
+        self._cluster_version: Version | None = None
         self.label_col_name = label_col_name
         self.vector_col_name = vector_col_name
         self.with_scalar_labels = with_scalar_labels
@@ -275,6 +284,13 @@ class OSSOpenSearch(VectorDB):
         except Exception:
             log.exception("Failed to determine OpenSearch version")
             raise
+
+    def _get_cached_cluster_version(self, client: OpenSearch) -> Version:
+        cached = getattr(self, "_cluster_version", None)
+        if cached is None:
+            cached = self._get_cluster_version(client)
+            self._cluster_version = cached
+        return cached
 
     def _get_settings_manager(self, client: OpenSearch) -> OpenSearchSettingsManager:
         """Get settings manager for the given client."""
@@ -663,8 +679,11 @@ class OSSOpenSearch(VectorDB):
         """
         assert self.client is not None, "should self.init() first"
 
+        include_method_parameters = self._get_cached_cluster_version(self.client) >= Version("2.16.0")
         search_query_builder = SearchQueryBuilder(self.case_config, self.vector_col_name)
-        body = search_query_builder.build_knn_query(query, k, self.filter)
+        body = search_query_builder.build_knn_query(
+            query, k, self.filter, include_method_parameters=include_method_parameters
+        )
 
         try:
             search_kwargs = search_query_builder.build_search_kwargs(
@@ -862,10 +881,13 @@ class OSSOpenSearch(VectorDB):
             f"Successfully updated cluster index thread qty to {self.case_config.index_thread_qty_during_force_merge}"
         )
         settings_manager.apply_cluster_settings(cluster_settings, log_message_cluster)
-        log.info("Updating the graph threshold to ensure that during merge we can do graph creation.")
-        log_message_index = "Successfully updated index approximate threshold to 0"
-        output = settings_manager.apply_index_settings({"knn.advanced.approximate_threshold": "0"}, log_message_index)
-        log.info(f"response of updating setting is: {output}")
+        if self._get_cached_cluster_version(self.client) >= Version("3.0"):
+            log.info("Updating the graph threshold to ensure that during merge we can do graph creation.")
+            log_message_index = "Successfully updated index approximate threshold to 0"
+            output = settings_manager.apply_index_settings(
+                {"knn.advanced.approximate_threshold": "0"}, log_message_index
+            )
+            log.info(f"response of updating setting is: {output}")
 
         log.info(f"Starting force merge for index {self.index_name}")
         segments = self.case_config.number_of_segments

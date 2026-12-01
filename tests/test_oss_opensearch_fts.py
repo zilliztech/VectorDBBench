@@ -382,3 +382,122 @@ def test_oss_opensearch_document_methods_guard_non_fts_mode():
 
     with pytest.raises(RuntimeError, match="OSSOpenSearch full-text search requires OSSOpenSearchFtsConfig"):
         db.search_documents("alpha")
+
+
+@pytest.mark.parametrize(
+    ("version_str", "expect_method_params"),
+    [("2.11.1", False), ("2.16.0", True), ("3.0.0", True)],
+)
+def test_oss_opensearch_search_embedding_gates_method_parameters_by_version(
+    version_str: str, expect_method_params: bool
+):
+    db = OSSOpenSearch.__new__(OSSOpenSearch)
+    db.index_name = "cohere_10m"
+    db.id_col_name = "_id"
+    db.vector_col_name = "embedding"
+    db.filter = None
+    db.routing_key = None
+    db.case_config = OSSOpenSearchIndexConfig(efSearch=150)
+    calls = {}
+
+    class Client:
+        def info(self):
+            return {"version": {"number": version_str}}
+
+        def search(self, **kwargs):
+            calls.update(kwargs)
+            return {"took": 1, "_shards": {}, "hits": {"total": 1, "hits": [{"_id": "42"}]}}
+
+    db.client = Client()
+    assert db.search_embedding([0.1, 0.2], k=5) == [42]
+    knn_clause = calls["body"]["query"]["knn"]["embedding"]
+    if expect_method_params:
+        assert knn_clause["method_parameters"] == {"ef_search": 150}
+    else:
+        assert "method_parameters" not in knn_clause
+
+
+@pytest.mark.parametrize(
+    ("version_str", "expect_threshold_setting"),
+    [("2.11.1", False), ("3.0.0", True)],
+)
+def test_oss_opensearch_force_merge_gates_approximate_threshold_by_version(
+    monkeypatch: pytest.MonkeyPatch, version_str: str, expect_threshold_setting: bool
+):
+    db = OSSOpenSearch.__new__(OSSOpenSearch)
+    db.index_name = "cohere_10m"
+    db.case_config = OSSOpenSearchIndexConfig(number_of_segments=1, index_thread_qty_during_force_merge=4)
+    index_settings_calls = []
+
+    class Indices:
+        def put_settings(self, **kwargs):
+            index_settings_calls.append(kwargs)
+            return {"acknowledged": True}
+
+    class Cluster:
+        def put_settings(self, **kwargs):
+            return {"acknowledged": True}
+
+    class Tasks:
+        def get(self, **kwargs):
+            return {"completed": True}
+
+    class Transport:
+        def perform_request(self, method: str, path: str):
+            return {"task": "t1"}
+
+    db.client = types.SimpleNamespace(
+        info=lambda: {"version": {"number": version_str}},
+        indices=Indices(),
+        cluster=Cluster(),
+        tasks=Tasks(),
+        transport=Transport(),
+    )
+    monkeypatch.setattr("vectordb_bench.backend.clients.oss_opensearch.oss_opensearch.time.sleep", lambda *_: None)
+    db._do_force_merge()
+    if expect_threshold_setting:
+        assert any("knn.advanced.approximate_threshold" in call["body"]["index"] for call in index_settings_calls)
+    else:
+        assert index_settings_calls == []
+
+
+def test_oss_opensearch_int_id_col_name_bulk_and_cli(monkeypatch: pytest.MonkeyPatch):
+    captured = {}
+    monkeypatch.setattr(oss_opensearch_cli, "run", lambda **kwargs: captured.update(kwargs))
+    result = CliRunner().invoke(
+        oss_opensearch_cli.OSSOpenSearch,
+        [
+            "--host",
+            "localhost",
+            "--m",
+            "30",
+            "--ef-construction",
+            "360",
+            "--ef-search",
+            "100",
+            "--index-name",
+            "cohere_10m_filtered",
+            "--id-col-name",
+            "id",
+            "--dry-run",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    db_dict = captured["db_config"].to_dict()
+    assert db_dict["index_name"] == "cohere_10m_filtered"
+    assert db_dict["id_col_name"] == "id"
+
+    db = OSSOpenSearch.__new__(OSSOpenSearch)
+    db.index_name = "cohere_10m_filtered"
+    db.id_col_name = "id"
+    db.vector_col_name = "embedding"
+    db.label_col_name = "label"
+    db.with_scalar_labels = False
+    db.case_config = OSSOpenSearchIndexConfig()
+    bulk_body = db._get_bulk_manager(object()).prepare_bulk_data(
+        [[0.1, 0.2]], [9000001], None, "id", "embedding", "label", False
+    )
+    assert bulk_body == [
+        {"index": {"_index": "cohere_10m_filtered", "_id": 9000001}},
+        {"embedding": [0.1, 0.2], "id": 9000001},
+    ]
