@@ -1,4 +1,8 @@
 from enum import Enum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..cases import CaseLabel
 
 from .api import (
     DBCaseConfig,
@@ -34,6 +38,7 @@ class DB(Enum):
     PgVectoRS = "PgVectoRS"
     PgVectorScale = "PgVectorScale"
     PgDiskANN = "PgDiskANN"
+    PgSVS = "PgSVS"
     AlloyDB = "AlloyDB"
     LakebaseVector = "LakebaseVector"
     Redis = "Redis"
@@ -60,7 +65,9 @@ class DB(Enum):
     AliSQL = "AlibabaCloudRDSMySQL"
     Doris = "Doris"
     TurboPuffer = "TurboPuffer"
+    Turso = "Turso"
     Zvec = "Zvec"
+    Warm = "Warm"
     Endee = "Endee"
     Lindorm = "Lindorm"
     VectorChord = "VectorChord"
@@ -70,6 +77,12 @@ class DB(Enum):
     VolcMySQL = "VolcMySQL"
     Adbpg = "AnalyticDB for PostgreSQL"
     HouyiDB = "HouyiDB"
+    Databend = "Databend"
+
+    def supports_case_label(self, label: "CaseLabel") -> bool:
+        from ..cases import CaseLabel
+
+        return self != DB.Warm or label == CaseLabel.Performance
 
     @property
     def init_cls(self) -> type[VectorDB]:  # noqa: PLR0911, PLR0912, C901, PLR0915
@@ -133,6 +146,11 @@ class DB(Enum):
             from .pgdiskann.pgdiskann import PgDiskANN
 
             return PgDiskANN
+
+        if self == DB.PgSVS:
+            from .pgsvs.pgsvs import PgSVS
+
+            return PgSVS
 
         if self == DB.Redis:
             from .redis.redis import Redis
@@ -227,6 +245,11 @@ class DB(Enum):
 
             return TurboPuffer
 
+        if self == DB.Turso:
+            from .turso.turso import Turso
+
+            return Turso
+
         if self == DB.Test:
             from .test.test import Test
 
@@ -272,6 +295,11 @@ class DB(Enum):
 
             return Zvec
 
+        if self == DB.Warm:
+            from .warm.warm import Warm
+
+            return Warm
+
         if self == DB.Lindorm:
             from .lindorm.lindorm_search import LindormVector
 
@@ -285,6 +313,11 @@ class DB(Enum):
             from .polardb.polardb import PolarDB
 
             return PolarDB
+
+        if self == DB.Databend:
+            from .databend.databend import Databend
+
+            return Databend
 
         if self == DB.Pinot:
             from .pinot.pinot import Pinot
@@ -376,6 +409,11 @@ class DB(Enum):
             from .pgdiskann.config import PgDiskANNConfig
 
             return PgDiskANNConfig
+
+        if self == DB.PgSVS:
+            from .pgsvs.config import PgSVSConfig
+
+            return PgSVSConfig
 
         if self == DB.Redis:
             from .redis.config import RedisConfig
@@ -470,6 +508,11 @@ class DB(Enum):
 
             return TurboPufferConfig
 
+        if self == DB.Turso:
+            from .turso.config import TursoConfig
+
+            return TursoConfig
+
         if self == DB.Test:
             from .test.config import TestConfig
 
@@ -515,6 +558,11 @@ class DB(Enum):
 
             return ZvecConfig
 
+        if self == DB.Warm:
+            from .warm.config import WarmConfig
+
+            return WarmConfig
+
         if self == DB.Lindorm:
             from .lindorm.config import LindormConfig
 
@@ -553,6 +601,11 @@ class DB(Enum):
             from .houyidb.config import HouyiDBConfig
 
             return HouyiDBConfig
+
+        if self == DB.Databend:
+            from .databend.config import DatabendConfig
+
+            return DatabendConfig
 
         msg = f"Unknown DB: {self.name}"
         raise ValueError(msg)
@@ -643,6 +696,11 @@ class DB(Enum):
 
             return _pgdiskann_case_config.get(index_type)
 
+        if self == DB.PgSVS:
+            from .pgsvs.config import _pgsvs_case_config
+
+            return _pgsvs_case_config.get(index_type)
+
         if self == DB.AlloyDB:
             from .alloydb.config import _alloydb_case_config
 
@@ -718,6 +776,11 @@ class DB(Enum):
                 return ZvecDiskANNIndexConfig
             return ZvecHNSWIndexConfig
 
+        if self == DB.Warm:
+            from .warm.config import WarmIndexConfig
+
+            return WarmIndexConfig
+
         if self == DB.TencentElasticsearch:
             from .tencent_elasticsearch.config import TencentElasticsearchIndexConfig
 
@@ -746,6 +809,11 @@ class DB(Enum):
             from .turbopuffer.config import TurboPufferIndexConfig
 
             return TurboPufferIndexConfig
+
+        if self == DB.Turso:
+            from .turso.config import TursoIndexConfig
+
+            return TursoIndexConfig
 
         if self == DB.Chroma:
             from .chroma.config import ChromaIndexConfig
@@ -800,6 +868,11 @@ class DB(Enum):
             from .houyidb.config import HouyiDBIndexConfig
 
             return HouyiDBIndexConfig
+
+        if self == DB.Databend:
+            from .databend.config import DatabendIndexConfig
+
+            return DatabendIndexConfig
 
         # DB.Pinecone, DB.Redis
         return EmptyDBCaseConfig

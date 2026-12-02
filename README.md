@@ -13,8 +13,8 @@ VectorDBBench provides repeatable workloads for insertion, vector search,
 filtered search, and full-text search. Its registered vector datasets range
 from classic [SIFT](http://corpus-texmex.irisa.fr/) and
 [GIST](http://corpus-texmex.irisa.fr/) corpora to
-[Cohere](https://huggingface.co/datasets/Cohere/wikipedia-22-12/tree/main/en)
-embeddings, OpenAI embeddings generated from the public
+[Cohere Wikipedia embedding archives](https://cohere.com/blog/embedding-archives-wikipedia),
+OpenAI embeddings generated from the public
 [C4 dataset](https://huggingface.co/datasets/allenai/c4), and the
 [VIBE and VDBBench multimodal datasets](docs/release/2026-09-hugging-face-datasets.md)
 hosted on Hugging Face. Together, these datasets cover different corpus sizes,
@@ -24,7 +24,7 @@ Prepare to delve into the world of VDBBench, and let it guide you in uncovering 
 
 VDBBench is sponsored by Zilliz，the leading opensource vectorDB company behind Milvus. Choose smarter with VDBBench - start your free test on [zilliz cloud](https://zilliz.com/) today!
 
-**Leaderboard:** https://zilliz.com/benchmark
+**[Leaderboard](https://zilliz.com/vdbbench-leaderboard)** · **[Cost leaderboard](https://zilliz.com/vdbbench-leaderboard-v2)**
 
 ## 🎈 Announcement 🎈
 
@@ -71,7 +71,7 @@ All the database client supported
 | pinecone                 | `pip install vectordb-bench[pinecone]`      |
 | weaviate                 | `pip install vectordb-bench[weaviate]`      |
 | elastic, aliyun_elasticsearch| `pip install vectordb-bench[elastic]`       |
-| pgvector, pgvectorscale, pgdiskann, alloydb, vectorchord, lakebase_vector | `pip install vectordb-bench[pgvector]`      |
+| pgvector, pgvectorscale, pgdiskann, alloydb, vectorchord, lakebase_vector, pgsvs | `pip install vectordb-bench[pgvector]`      |
 | pgvecto.rs               | `pip install vectordb-bench[pgvecto_rs]`    |
 | redis                    | `pip install vectordb-bench[redis]`         |
 | valkey                   | `pip install vectordb-bench[valkey]`        |
@@ -91,11 +91,14 @@ All the database client supported
 | polardb                  | `pip install vectordb-bench[polardb]`       |
 | polardb_pg               | `pip install vectordb-bench[pgvector]`      |
 | doris                    | `pip install vectordb-bench[doris]`         |
+| turso                    | `pip install vectordb-bench[turso]`         |
 | zvec                     | `pip install vectordb-bench[zvec]`          |
+| warm                     | `pip install vectordb-bench[warm]`          |
 | endee                    | `pip install vectordb-bench[endee]`         |
 | lindorm                  | `pip install vectordb-bench[lindorm]`       |
 | volc_mysql               | `pip install vectordb-bench[volc_mysql]`    |
 | adbpg                    | `pip install vectordb-bench[adbpg]`         |
+| databend                 | `pip install vectordb-bench[databend]`      |
 
 ### Run
 
@@ -176,6 +179,10 @@ exactly `nq` vectors, wrapping through the query dataset as needed.
 
 Other backends and streaming, full-text, cold-latency and multi-tenant cases reject
 `nq > 1` before data loading.
+
+Result JSON also records `recall_min`, `recall_p1`, `recall_p5`, and `recall_p10` across serial-search queries.
+Percentiles use linear interpolation; lower values describe the worst-recall queries. These fields are `null` when
+recall is not measured. Streaming results record the corresponding per-stage values in `st_recall_*_list`.
 
 Use `--note` or `--note-file` to preserve deployment, resource, client, network, and constraint context in each result JSON under `task_config.db_config.note`. The options are mutually exclusive. Prefer `--note-file` for structured or multiline context, and never include credentials, tokens, or sensitive connection details.
 
@@ -275,6 +282,29 @@ Options:
                                   with-gt]
   --help                          Show this message and exit.
 ```
+
+### Run VDBBench against Zilliz Cloud (managed Milvus)
+
+Zilliz Cloud is the managed Milvus service, and its client is included in the
+default `pip install vectordb-bench`. To reproduce leaderboard cases on your own
+cluster:
+
+1. [Sign up for Zilliz Cloud](https://cloud.zilliz.com/signup?utm_source=github&utm_medium=referral&utm_campaign=vdbbench&utm_content=readme)
+   (a free tier is available) and create a cluster.
+2. From the cluster details page, copy the public endpoint (URI) and an API key (token).
+3. Run a case. The token is read from `$ZILLIZ_TOKEN` if `--token` is omitted:
+
+```shell
+export ZILLIZ_TOKEN=<your-api-key>
+vectordbbench zillizautoindex \
+  --uri <your-cluster-public-endpoint> \
+  --case-type Performance768D1M \
+  --db-label my-zilliz-cluster
+```
+
+Run `vectordbbench zillizautoindex --help` for all options (for example `--level`,
+`--num-concurrency`, `--k`). To benchmark your own embeddings instead of a
+registered dataset, see [Custom local datasets](#custom-local-datasets).
 
 ### Run polardb_pg from command line
 
@@ -518,6 +548,35 @@ Options:
   --num-concurrency TEXT          Comma-separated list of concurrency values  [default: 1,5,10,20,30,40,60,80]
   --help                          Show this message and exit.
 ```
+
+### Run turbopuffer from command line
+
+```shell
+vectordbbench turbopuffer \
+  --api-key "$TURBOPUFFER_API_KEY" --region "byoc" --api-base-url "https://<cluster endpoint>" \
+  --case-type Performance768D1M \
+  --insert-batch-size 10000 --load-concurrency 32 --disable-backpressure \
+  --probes 200 --vector-type f16 \
+  --num-concurrency 10,40,80,160
+```
+
+For the 10M Cohere dataset use `--case-type Performance768D10M`.
+
+turbopuffer-specific options:
+| Option | Description |
+|--------|-------------|
+| `--region` | turbopuffer region, e.g. `gcp-us-central1`, `aws-us-east-1` (required) |
+| `--namespace` | Namespace to write to (default: `vdbbench_test`) |
+| `--metric-type` | `COSINE` or `L2` (default: `COSINE`) |
+| `--consistency-level` | `strong` or `eventual` (default: `eventual`) |
+| `--probes` | ANN probes per query. Unset uses the server default (dynamic) |
+| `--vector-type` | Stored vector element type, `f32` or `f16` (default: `f32`). `f16` halves storage; the wire format stays `f32` |
+| `--disable-backpressure` | Don't reject writes when indexing falls behind. Recommended for bulk loads; the benchmark waits for indexing to finish before searching anyway |
+| `--pin-namespace` / `--pin-replicas` | Pin the namespace to dedicated nodes before the run |
+
+Each write is one request, so use a large `--insert-batch-size` (10000 is a good start; batches can be up to 512 MB). Set `--load-concurrency` to about 2x the vCPUs of the client; each worker holds one batch in memory (~400 MB at 1536 dims), so lower it on a small box. Run from the same cloud region as the namespace.
+
+To list all options, run `vectordbbench turbopuffer --help`.
 
 ### Run OceanBase from command line
 
@@ -959,6 +1018,48 @@ To list the options for HouyiDB, execute `vectordbbench houyidb --help`. The fol
 
 Filtered cases use the HTTP data plane because that is where HouyiDB accepts scalar labels and id filters.
 
+### Run Databend from command line
+
+Databend is a lakehouse with a native `Vector` type and an HNSW vector index with SQ8 quantization. Install the client with `pip install vectordb-bench[databend]`. Rows are loaded as Arrow streams; the index is created before the load by default, or in `optimize` with `--create-index-after-load`.
+
+```shell
+vectordbbench databend \
+  --case-type Performance768D1M \
+  --host <db_host> \
+  --port 8000 \
+  --user root \
+  --password '<db_password>' \
+  --database default \
+  --m 16 \
+  --ef-construction 64 \
+  --ef-runtime 400 \
+  --refine-factor 2 \
+  --num-concurrency '1,10,20,40' \
+  --concurrency-duration 30 \
+  --task-label <task_label> \
+  --db-label <db_label>
+```
+
+To list the options for Databend, execute `vectordbbench databend --help`. The following are some Databend-specific command-line options.
+
+```text
+  --host TEXT                     DB host  [required]
+  --port INTEGER                  DB Port  [default: 8000]
+  --user TEXT                     DB user  [default: root]
+  --password TEXT                 DB password
+  --database TEXT                 Database of the benchmark table  [default: default]
+  --secure                        Connect over TLS
+  --m INTEGER                     hnsw m
+  --ef-construction INTEGER       hnsw ef-construction
+  --ef-runtime INTEGER            Query setting vector_search_ef
+  --refine-factor INTEGER         Create the index with refine = true (FP16 data)
+                                  and query with this vector_refine_factor
+  --create-index-after-load       Create the vector index in optimize, after the
+                                  load, instead of before it
+  --recluster                     In optimize, CLUSTER BY the vector column and
+                                  RECLUSTER FINAL (k-means block layout)
+```
+
 #### Using a configuration file.
 
 The vectordbbench command can optionally read some or all the options from a yaml formatted configuration file.
@@ -1376,20 +1477,17 @@ from vectordb_bench.backend.clients import DB
 
 
 class ZillizTypedDict(CommonTypedDict):
-    uri: Annotated[
-        str, click.option("--uri", type=str, help="uri connection string", required=True)
-    ]
-    user_name: Annotated[
-        str, click.option("--user-name", type=str, help="Db username", required=True)
-    ]
+    uri: Annotated[str, click.option("--uri", type=str, help="uri connection string", required=True)]
+    user_name: Annotated[str, click.option("--user-name", type=str, help="Db username", required=True)]
     password: Annotated[
         str,
-        click.option("--password",
-                     type=str,
-                     help="Zilliz password",
-                     default=lambda: os.environ.get("ZILLIZ_PASSWORD", ""),
-                     show_default="$ZILLIZ_PASSWORD",
-                     ),
+        click.option(
+            "--password",
+            type=str,
+            help="Zilliz password",
+            default=lambda: os.environ.get("ZILLIZ_PASSWORD", ""),
+            show_default="$ZILLIZ_PASSWORD",
+        ),
     ]
     level: Annotated[
         str,

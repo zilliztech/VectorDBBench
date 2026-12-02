@@ -134,6 +134,9 @@ class UICaseItem(BaseModel):
         ]
 
     def supports_dbs(self, dbs: list[DB]) -> bool:
+        labels = {case.case.label for case in self.cases} or {self.caseLabel}
+        if any(not db.supports_case_label(label) for db in dbs for label in labels):
+            return False
         if self.supportedDbs is None:
             return True
         return all(db in self.supportedDbs for db in dbs)
@@ -1684,6 +1687,171 @@ CaseConfigParamInput_IterativeScan_PolarDBPG = CaseConfigInput(
     isDisplayed=lambda config: not config.get(CaseConfigParamType.graph_cache, True),
 )
 
+CaseConfigParamInput_IndexType_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.IndexType,
+    inputHelp="Select Index Type",
+    inputType=InputType.Option,
+    inputConfig={
+        "options": [
+            IndexType.PGSVS_VAMANA.value,
+        ],
+    },
+)
+
+CaseConfigParamInput_graph_degree_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.graph_degree,
+    displayLabel="Graph degree",
+    inputHelp="Maximum number of neighbors per graph node (reloption graph_degree)",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 16,
+        "max": 256,
+        "value": 32,
+    },
+)
+
+CaseConfigParamInput_alpha_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.alpha,
+    displayLabel="Alpha",
+    inputHelp="Pruning alpha, encoded as alpha*100 (e.g. 120 = alpha 1.2). -1 uses the SVS library default.",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": -1,
+        "max": 200,
+        "value": -1,
+    },
+)
+
+CaseConfigParamInput_build_window_size_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.build_window_size,
+    displayLabel="Build window size",
+    inputHelp="Search window size used while building the graph. -1 uses 2 * graph_degree.",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": -1,
+        "max": 1000,
+        "value": -1,
+    },
+)
+
+CaseConfigParamInput_compression_type_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.compression_type,
+    displayLabel="Compression type",
+    inputHelp="0 = none, 1 = LeanVec, 2 = LVQ",
+    inputType=InputType.Option,
+    inputConfig={
+        "options": [0, 1, 2],
+    },
+)
+
+CaseConfigParamInput_compression_primary_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.compression_primary,
+    displayLabel="Compression primary bits",
+    inputHelp="Primary encoding width for LeanVec/LVQ compression",
+    inputType=InputType.Option,
+    inputConfig={
+        # 4 first: valid with every secondary option below, for both LeanVec and LVQ.
+        "options": [4, 8, -4, -8],
+    },
+    isDisplayed=lambda config: config.get(CaseConfigParamType.compression_type, 0) in [1, 2],
+)
+
+CaseConfigParamInput_compression_secondary_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.compression_secondary,
+    displayLabel="Compression secondary bits",
+    inputHelp="Secondary/residual encoding width. 0 (no residual) is only valid when compression type is LVQ.",
+    inputType=InputType.Option,
+    inputConfig={
+        # 8 first: valid with the default primary=4, for both LeanVec and LVQ.
+        "options": [8, 4, 0, -4, -8],
+    },
+    isDisplayed=lambda config: config.get(CaseConfigParamType.compression_type, 0) in [1, 2],
+)
+
+CaseConfigParamInput_leanvec_dims_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.leanvec_dims,
+    displayLabel="LeanVec dimensions",
+    inputHelp="Reduced dimensionality for LeanVec compression. -1 uses dimensions/2.",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": -1,
+        "max": 2000,
+        "value": -1,
+    },
+    isDisplayed=lambda config: config.get(CaseConfigParamType.compression_type, 0) == 1,
+)
+
+CaseConfigParamInput_normalize_cosine_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.normalize_cosine,
+    displayLabel="Normalize for cosine",
+    inputType=InputType.Bool,
+    inputHelp="Normalize vectors and build an L2 index instead of relying on a cosine operator class",
+    inputConfig={
+        "value": False,
+    },
+)
+
+CaseConfigParamInput_quantization_type_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.quantizationType,
+    inputType=InputType.Option,
+    inputConfig={
+        "options": ["none", "halfvec"],
+    },
+)
+
+CaseConfigParamInput_table_quantization_type_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.tableQuantizationType,
+    inputType=InputType.Option,
+    inputConfig={
+        "options": ["none", "halfvec"],
+    },
+)
+
+CaseConfigParamInput_use_search_history_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.use_search_history,
+    displayLabel="Use search history",
+    inputType=InputType.Bool,
+    inputHelp="Reuse visited-node history across searches; also set as the default at index build time",
+    inputConfig={
+        "value": False,
+    },
+)
+
+CaseConfigParamInput_search_window_size_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.search_window_size,
+    displayLabel="Search window size",
+    inputHelp="svs.search_window_size -- search beam width; higher improves recall at the cost of latency",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 10,
+        "max": 10000,
+        "value": 100,
+    },
+)
+
+CaseConfigParamInput_maintenance_work_mem_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.maintenance_work_mem,
+    inputHelp="Recommended value: 1.33x the index size, not to exceed the available free memory."
+    "Specify in gigabytes. e.g. 8GB",
+    inputType=InputType.Text,
+    inputConfig={
+        "value": "8GB",
+    },
+)
+
+CaseConfigParamInput_max_parallel_workers_PgSVS = CaseConfigInput(
+    label=CaseConfigParamType.max_parallel_workers,
+    displayLabel="Max parallel workers",
+    inputHelp="Recommended value: (cpu cores - 1). This will set the parameters: max_parallel_maintenance_workers,"
+    " max_parallel_workers & table(parallel_workers)",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 0,
+        "max": 1024,
+        "value": 16,
+    },
+)
+
 
 CaseConfigParamInput_IndexType_AlloyDB = CaseConfigInput(
     label=CaseConfigParamType.IndexType,
@@ -2719,6 +2887,40 @@ PolarDBPgPerformanceConfig = [
     CaseConfigParamInput_IterativeScan_PolarDBPG,
 ]
 
+PgSVSLoadingConfig = [
+    CaseConfigParamInput_IndexType_PgSVS,
+    CaseConfigParamInput_graph_degree_PgSVS,
+    CaseConfigParamInput_alpha_PgSVS,
+    CaseConfigParamInput_build_window_size_PgSVS,
+    CaseConfigParamInput_compression_type_PgSVS,
+    CaseConfigParamInput_compression_primary_PgSVS,
+    CaseConfigParamInput_compression_secondary_PgSVS,
+    CaseConfigParamInput_leanvec_dims_PgSVS,
+    CaseConfigParamInput_normalize_cosine_PgSVS,
+    CaseConfigParamInput_quantization_type_PgSVS,
+    CaseConfigParamInput_table_quantization_type_PgSVS,
+    CaseConfigParamInput_use_search_history_PgSVS,
+    CaseConfigParamInput_maintenance_work_mem_PgSVS,
+    CaseConfigParamInput_max_parallel_workers_PgSVS,
+]
+PgSVSPerformanceConfig = [
+    CaseConfigParamInput_IndexType_PgSVS,
+    CaseConfigParamInput_graph_degree_PgSVS,
+    CaseConfigParamInput_alpha_PgSVS,
+    CaseConfigParamInput_build_window_size_PgSVS,
+    CaseConfigParamInput_compression_type_PgSVS,
+    CaseConfigParamInput_compression_primary_PgSVS,
+    CaseConfigParamInput_compression_secondary_PgSVS,
+    CaseConfigParamInput_leanvec_dims_PgSVS,
+    CaseConfigParamInput_normalize_cosine_PgSVS,
+    CaseConfigParamInput_quantization_type_PgSVS,
+    CaseConfigParamInput_table_quantization_type_PgSVS,
+    CaseConfigParamInput_use_search_history_PgSVS,
+    CaseConfigParamInput_search_window_size_PgSVS,
+    CaseConfigParamInput_maintenance_work_mem_PgSVS,
+    CaseConfigParamInput_max_parallel_workers_PgSVS,
+]
+
 PgVectoRSLoadingConfig = [
     CaseConfigParamInput_IndexType_PgVectoRS,
     CaseConfigParamInput_m,
@@ -2972,32 +3174,85 @@ CaseConfigParamInput_EFRuntime_KiviDB = CaseConfigInput(
     isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
 )
 
+_LANCEDB_IVF_INDEXES = {
+    IndexType.IVFFlat.value,
+    IndexType.IVFPQ.value,
+    IndexType.IVF_SQ.value,
+    IndexType.IVF_RQ.value,
+    IndexType.IVF_HNSW_SQ.value,
+    IndexType.IVF_HNSW_PQ.value,
+    IndexType.HNSW.value,  # backward compat alias of IVF_HNSW_SQ
+}
+_LANCEDB_PQ_INDEXES = {
+    IndexType.IVFPQ.value,
+    IndexType.IVF_HNSW_PQ.value,
+}
+_LANCEDB_IVF_TRAINING_INDEXES = {
+    IndexType.IVFFlat.value,
+    IndexType.IVFPQ.value,
+    IndexType.IVF_SQ.value,
+    IndexType.IVF_RQ.value,
+}
+_LANCEDB_HNSW_INDEXES = {
+    IndexType.IVF_HNSW_SQ.value,
+    IndexType.IVF_HNSW_PQ.value,
+    IndexType.HNSW.value,
+}
+
 CaseConfigParamInput_IndexType_LanceDB = CaseConfigInput(
     label=CaseConfigParamType.IndexType,
-    inputHelp="AUTOINDEX = IVFPQ with default parameters",
+    inputHelp="AUTOINDEX = IVFPQ with default parameters; IVF_FLAT/SQ/RQ/PQ and IVF_HNSW_SQ/PQ for Lance vector indexes. A scalar B-tree is a separate option and can be combined with any of these",
     inputType=InputType.Option,
     inputConfig={
         "options": [
             IndexType.NONE.value,
             IndexType.AUTOINDEX.value,
+            IndexType.IVFFlat.value,
             IndexType.IVFPQ.value,
-            IndexType.HNSW.value,
+            IndexType.IVF_SQ.value,
+            IndexType.IVF_RQ.value,
+            IndexType.IVF_HNSW_SQ.value,
+            IndexType.IVF_HNSW_PQ.value,
         ],
     },
+)
+
+CaseConfigParamInput_ScalarIndex_LanceDB = CaseConfigInput(
+    label=CaseConfigParamType.scalar_index,
+    displayLabel="Scalar Index",
+    inputHelp="Optional B-tree built in addition to the vector index. Accelerates id range filters and label equality filters",
+    inputType=InputType.Option,
+    inputConfig={
+        "options": [
+            IndexType.NONE.value,
+            IndexType.BTREE.value,
+        ],
+    },
+)
+
+CaseConfigParamInput_ScalarColumn_LanceDB = CaseConfigInput(
+    label=CaseConfigParamType.scalar_column,
+    displayLabel="Scalar Index Column",
+    inputHelp="Column for the scalar B-tree. Label-filter cases predicate on label; range filters predicate on id",
+    inputType=InputType.Option,
+    inputConfig={
+        "options": ["id", "label"],
+    },
+    isDisplayed=lambda config: config.get(CaseConfigParamType.scalar_index, IndexType.NONE.value)
+    == IndexType.BTREE.value,
 )
 
 CaseConfigParamInput_num_partitions_LanceDB = CaseConfigInput(
     label=CaseConfigParamType.num_partitions,
     displayLabel="Number of Partitions",
-    inputHelp="Number of partitions (clusters) for IVF_PQ. Default (when 0): sqrt(num_rows)",
+    inputHelp="Number of partitions (clusters) for IVF indexes. Default (when 0): sqrt(num_rows)",
     inputType=InputType.Number,
     inputConfig={
         "min": 0,
         "max": 10000,
         "value": 0,
     },
-    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.IVFPQ.value
-    or config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) in _LANCEDB_IVF_INDEXES,
 )
 
 CaseConfigParamInput_num_sub_vectors_LanceDB = CaseConfigInput(
@@ -3010,8 +3265,7 @@ CaseConfigParamInput_num_sub_vectors_LanceDB = CaseConfigInput(
         "max": 1000,
         "value": 0,
     },
-    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.IVFPQ.value
-    or config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) in _LANCEDB_PQ_INDEXES,
 )
 
 CaseConfigParamInput_num_bits_LanceDB = CaseConfigInput(
@@ -3022,8 +3276,18 @@ CaseConfigParamInput_num_bits_LanceDB = CaseConfigInput(
     inputConfig={
         "options": [4, 8],
     },
-    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.IVFPQ.value
-    or config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.IVFPQ.value,
+)
+
+CaseConfigParamInput_num_bits_LanceDB_RQ = CaseConfigInput(
+    label=CaseConfigParamType.nbits,
+    displayLabel="Number of Bits",
+    inputHelp="RabitQ bits per dimension. Lance default: 1",
+    inputType=InputType.Option,
+    inputConfig={
+        "options": [1, 2, 4, 8],
+    },
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.IVF_RQ.value,
 )
 
 CaseConfigParamInput_sample_rate_LanceDB = CaseConfigInput(
@@ -3036,8 +3300,7 @@ CaseConfigParamInput_sample_rate_LanceDB = CaseConfigInput(
         "max": 1024,
         "value": 256,
     },
-    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.IVFPQ.value
-    or config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) in _LANCEDB_IVF_TRAINING_INDEXES,
 )
 
 CaseConfigParamInput_max_iterations_LanceDB = CaseConfigInput(
@@ -3050,8 +3313,7 @@ CaseConfigParamInput_max_iterations_LanceDB = CaseConfigInput(
         "max": 200,
         "value": 50,
     },
-    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.IVFPQ.value
-    or config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) in _LANCEDB_IVF_TRAINING_INDEXES,
 )
 
 CaseConfigParamInput_m_LanceDB = CaseConfigInput(
@@ -3064,7 +3326,7 @@ CaseConfigParamInput_m_LanceDB = CaseConfigInput(
         "max": 1000,
         "value": 0,
     },
-    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) in _LANCEDB_HNSW_INDEXES,
 )
 
 CaseConfigParamInput_ef_construction_LanceDB = CaseConfigInput(
@@ -3077,7 +3339,7 @@ CaseConfigParamInput_ef_construction_LanceDB = CaseConfigInput(
         "max": 1000,
         "value": 0,
     },
-    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) in _LANCEDB_HNSW_INDEXES,
 )
 
 CaseConfigParamInput_IndexType_Zvec = CaseConfigInput(
@@ -3350,9 +3612,12 @@ CaseConfigParamInput_NumberOfRegions_Lindorm = CaseConfigInput(
 
 LanceDBLoadConfig = [
     CaseConfigParamInput_IndexType_LanceDB,
+    CaseConfigParamInput_ScalarIndex_LanceDB,
+    CaseConfigParamInput_ScalarColumn_LanceDB,
     CaseConfigParamInput_num_partitions_LanceDB,
     CaseConfigParamInput_num_sub_vectors_LanceDB,
     CaseConfigParamInput_num_bits_LanceDB,
+    CaseConfigParamInput_num_bits_LanceDB_RQ,
     CaseConfigParamInput_sample_rate_LanceDB,
     CaseConfigParamInput_max_iterations_LanceDB,
     CaseConfigParamInput_m_LanceDB,
@@ -3791,8 +4056,122 @@ QdrantLocalPerformanceConfig = [
     CaseConfigParamInput_hnsw_ef_QdrantLocal,
 ]
 
+CaseConfigParamInput_IndexType_SeekDB = CaseConfigInput(
+    label=CaseConfigParamType.IndexType,
+    inputHelp="Select SeekDB index type",
+    inputType=InputType.Option,
+    inputConfig={
+        "options": [IndexType.HNSW.value],
+    },
+)
+
+# Bounds match the checks in SeekDB's CREATE VECTOR INDEX (ob_vector_index_util.cpp).
+CaseConfigParamInput_m_SeekDB = CaseConfigInput(
+    label=CaseConfigParamType.m,
+    inputHelp="HNSW graph degree (m) for SeekDB",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 5,
+        "max": 128,
+        "value": 16,
+    },
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
+)
+
+CaseConfigParamInput_ef_construction_SeekDB = CaseConfigInput(
+    label=CaseConfigParamType.ef_construction,
+    inputHelp="HNSW ef_construction for SeekDB, must be greater than m",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 8,
+        "max": 1000,
+        "value": 256,
+    },
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
+)
+
+CaseConfigParamInput_ef_search_SeekDB = CaseConfigInput(
+    label=CaseConfigParamType.ef_search,
+    inputHelp="HNSW ef_search (session var ob_hnsw_ef_search) for SeekDB",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 1,
+        "max": 65535,
+        "value": 100,
+    },
+    isDisplayed=lambda config: config.get(CaseConfigParamType.IndexType, None) == IndexType.HNSW.value,
+)
+
+CaseConfigParamInput_reset_resource_limits_SeekDB = CaseConfigInput(
+    label=CaseConfigParamType.reset_resource_limits,
+    inputType=InputType.Bool,
+    displayLabel="Reset resource limits",
+    inputHelp="Set the instance-wide memory_limit and cpu_count to 0 (auto) before the run",
+    inputConfig={
+        "value": False,
+    },
+)
+
+# SeekDBHNSWConfig requires ef_search even for load-only cases.
+SeekDBLoadConfig = [
+    CaseConfigParamInput_IndexType_SeekDB,
+    CaseConfigParamInput_m_SeekDB,
+    CaseConfigParamInput_ef_construction_SeekDB,
+    CaseConfigParamInput_ef_search_SeekDB,
+    CaseConfigParamInput_reset_resource_limits_SeekDB,
+]
+SeekDBPerformanceConfig = SeekDBLoadConfig
+
 # Map DB to config
+WarmPerformanceConfig = [
+    CaseConfigInput(
+        label=CaseConfigParamType.m,
+        inputType=InputType.Number,
+        inputConfig={"min": 1, "max": MAX_STREAMLIT_INT, "value": 16},
+        inputHelp="WARM graph degree is 2*m (matching the HNSW layer-0 degree).",
+    ),
+    CaseConfigInput(
+        label=CaseConfigParamType.ef_construction,
+        inputType=InputType.Number,
+        inputConfig={"min": 1, "max": MAX_STREAMLIT_INT, "value": 300},
+        inputHelp="Candidate pool size during index construction.",
+    ),
+    CaseConfigInput(
+        label=CaseConfigParamType.ef_search,
+        inputType=InputType.Number,
+        inputConfig={"min": 1, "max": MAX_STREAMLIT_INT, "value": 128},
+        inputHelp="Search candidate pool size; sweep this parameter for the recall/throughput trade-off.",
+    ),
+    CaseConfigInput(
+        label=CaseConfigParamType.rerank,
+        inputType=InputType.Number,
+        inputConfig={"min": 0, "max": MAX_STREAMLIT_INT, "value": 0},
+        inputHelp="Candidates rescored with residual codes; 0 uses max(ef_search, k).",
+    ),
+    CaseConfigInput(
+        label=CaseConfigParamType.code_bits,
+        inputType=InputType.Option,
+        inputConfig={"options": [4, 8]},
+        inputHelp="Traversal code width in bits.",
+    ),
+    CaseConfigInput(
+        label=CaseConfigParamType.residual_bits,
+        inputType=InputType.Option,
+        inputConfig={"options": [8, 4, 0]},
+        inputHelp="Residual code width in bits; 0 disables residual codes.",
+    ),
+    CaseConfigInput(
+        label=CaseConfigParamType.threads,
+        inputType=InputType.Number,
+        inputConfig={"min": 0, "max": MAX_STREAMLIT_INT, "value": 0},
+        inputHelp="Build threads; 0 uses one per core.",
+    ),
+]
+
 CASE_CONFIG_MAP = {
+    DB.Warm: {
+        CaseLabel.Performance: WarmPerformanceConfig,
+    },
     DB.Milvus: {
         CaseLabel.Load: MilvusLoadConfig,
         CaseLabel.Performance: MilvusPerformanceConfig,
@@ -3828,6 +4207,10 @@ CASE_CONFIG_MAP = {
     DB.PolarDBPG: {
         CaseLabel.Load: PolarDBPgLoadingConfig,
         CaseLabel.Performance: PolarDBPgPerformanceConfig,
+    },
+    DB.PgSVS: {
+        CaseLabel.Load: PgSVSLoadingConfig,
+        CaseLabel.Performance: PgSVSPerformanceConfig,
     },
     DB.PgVectoRS: {
         CaseLabel.Load: PgVectoRSLoadingConfig,
@@ -3881,6 +4264,10 @@ CASE_CONFIG_MAP = {
     DB.QdrantLocal: {
         CaseLabel.Load: QdrantLocalLoadConfig,
         CaseLabel.Performance: QdrantLocalPerformanceConfig,
+    },
+    DB.SeekDB: {
+        CaseLabel.Load: SeekDBLoadConfig,
+        CaseLabel.Performance: SeekDBPerformanceConfig,
     },
     DB.TencentElasticsearch: {
         CaseLabel.Load: TencentElasticsearchLoadingConfig,
