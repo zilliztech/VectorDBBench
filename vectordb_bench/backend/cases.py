@@ -1,10 +1,23 @@
 import json
 import logging
 from enum import Enum, auto
+from typing import Literal
+
+from pydantic import Field, model_validator
 
 from vectordb_bench import config
 from vectordb_bench.backend.clients.api import MetricType
-from vectordb_bench.backend.filter import Filter, FilterOp, IntFilter, LabelFilter, NewIntFilter, NonFilter, non_filter
+from vectordb_bench.backend.filter import (
+    ExplicitLabelFilter,
+    Filter,
+    FilterOp,
+    IntFilter,
+    IntRangeFilter,
+    LabelFilter,
+    NewIntFilter,
+    NonFilter,
+    non_filter,
+)
 from vectordb_bench.backend.payload import FLOAT32_BYTES_PER_DIM, PayloadProfile
 from vectordb_bench.base import BaseModel
 from vectordb_bench.frontend.components.custom.getCustomConfig import CustomDatasetConfig
@@ -155,7 +168,11 @@ class Case(BaseModel):
 
     @property
     def with_scalar_labels(self) -> bool:
-        return self.filters.type == FilterOp.StrEqual or self.payload_profile == PayloadProfile.SCALAR_LABEL
+        # Label and int-range filters both read their column from scalar_labels.
+        return (
+            self.filters.type in (FilterOp.StrEqual, FilterOp.NumRange)
+            or self.payload_profile == PayloadProfile.SCALAR_LABEL
+        )
 
     def check_scalar_labels(self) -> None:
         if self.with_scalar_labels and not self.dataset.data.with_scalar_labels:
@@ -410,6 +427,60 @@ def metric_type_map(s: str) -> MetricType:
     raise RuntimeError(err_msg)
 
 
+class CustomFilterConfig(BaseModel):
+    """An explicit filter for PerformanceCustomDataset, with its own ground-truth file.
+
+    `matching_rows` is how many train rows pass the filter. The filter's ground truth must be
+    min(K, matching_rows) wide, and recall is scored out of that many neighbors.
+    """
+
+    type: Literal["label_equal", "int_range"]
+    field: str
+    # Set for label_equal, which keeps rows whose field equals value.
+    value: str | None = None
+    # Set for int_range, which keeps rows from low (inclusive) to high_exclusive.
+    low: int | None = None
+    high_exclusive: int | None = None
+    # Ground-truth file in the dataset directory, without ".parquet" (like CustomDatasetConfig.gt_name).
+    gt_name: str
+    matching_rows: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _check_operands(self):
+        if self.type == "label_equal" and self.value is None:
+            msg = "a label_equal filter needs a value"
+            raise ValueError(msg)
+        if self.type == "int_range" and (self.low is None or self.high_exclusive is None):
+            msg = "an int_range filter needs low and high_exclusive"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def expr(self) -> str:
+        if self.type == "label_equal":
+            return f'{self.field} == "{self.value}"'
+        return f"{self.field} >= {self.low} and {self.field} < {self.high_exclusive}"
+
+    def to_filter(self, num_rows: int) -> Filter:
+        gt_file = f"{self.gt_name}.parquet"
+        if self.type == "label_equal":
+            return ExplicitLabelFilter(
+                label_value=self.value,
+                selectivity=self.matching_rows / num_rows,
+                gt_file_name=gt_file,
+                matching_rows=self.matching_rows,
+                label_field=self.field,
+            )
+        return IntRangeFilter(
+            int_field=self.field,
+            low=self.low,
+            high_exclusive=self.high_exclusive,
+            filter_rate=1.0 - self.matching_rows / num_rows,
+            gt_file_name=gt_file,
+            matching_rows=self.matching_rows,
+        )
+
+
 class PerformanceCustomDataset(PerformanceCase):
     case_id: CaseType = CaseType.PerformanceCustomDataset
     name: str = "Performance With Custom Dataset"
@@ -418,6 +489,9 @@ class PerformanceCustomDataset(PerformanceCase):
     dataset: DatasetManager
     label_percentage: float | None = None
     use_filter: bool
+    filter_config: CustomFilterConfig | None = None
+    # Recorded with each result, e.g. the generated fixture's selectivity and distributions.
+    filter_metadata: dict | None = None
 
     def __init__(
         self,
@@ -428,9 +502,15 @@ class PerformanceCustomDataset(PerformanceCase):
         dataset_config: dict,
         label_percentage: float | None = None,
         use_filter: bool = False,
+        filter_config: dict | None = None,
+        filter_metadata: dict | None = None,
         **kwargs,
     ):
         dataset_config = CustomDatasetConfig(**dataset_config)
+        if filter_config is not None and use_filter:
+            msg = "use either filter_config or use_filter/label_percentage, not both"
+            raise ValueError(msg)
+        filter_config = CustomFilterConfig(**filter_config) if filter_config is not None else None
         dataset = CustomDataset(
             name=dataset_config.name,
             size=dataset_config.size,
@@ -453,6 +533,8 @@ class PerformanceCustomDataset(PerformanceCase):
             if (use_filter and label_percentage is not None)
             else None
         )
+        if filter_config is not None:
+            filter_rate = 1.0 - filter_config.matching_rows / dataset_config.size
         super().__init__(
             name=name,
             description=description,
@@ -463,10 +545,14 @@ class PerformanceCustomDataset(PerformanceCase):
             use_filter=use_filter,
             label_percentage=label_percentage,
             filter_rate=filter_rate,
+            filter_config=filter_config,
+            filter_metadata=filter_metadata,
         )
 
     @property
     def filters(self) -> Filter:
+        if self.filter_config is not None:
+            return self.filter_config.to_filter(self.dataset.data.size)
         if self.use_filter is True:
             return LabelFilter(label_percentage=self.label_percentage)
         return NonFilter(gt_file_name=self.gt_file)
