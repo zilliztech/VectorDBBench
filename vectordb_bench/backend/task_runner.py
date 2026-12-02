@@ -385,6 +385,11 @@ class CaseRunner(BaseModel):
             vector_bytes_per_dim=getattr(self.config.db_case_config, "vector_bytes_per_dim", FLOAT32_BYTES_PER_DIM),
         )
 
+    def _record_filter_metadata(self, m: Metric) -> None:
+        filter_metadata = getattr(self.ca, "filter_metadata", None)
+        if filter_metadata is not None:
+            m.additional_parameters["filter_metadata"] = dict(filter_metadata)
+
     def _run_perf_case(self, drop_old: bool = True) -> Metric:
         """run performance cases
 
@@ -459,9 +464,7 @@ class CaseRunner(BaseModel):
                         ) = search_results
                     for name, value in recall_stats.items():
                         setattr(m, name, value)
-            fixture_report = getattr(self.ca, "fixture_report", None)
-            if fixture_report is not None:
-                m.additional_parameters["filtered_fixture"] = dict(fixture_report)
+            self._record_filter_metadata(m)
             gt_data = getattr(self.ca.dataset, "gt_data", None)
             if gt_data is not None and hasattr(gt_data, "path"):
                 m.additional_parameters["ground_truth"] = {

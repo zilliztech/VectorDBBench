@@ -5,7 +5,7 @@ from vectordb_bench.backend.data_source import DatasetSource
 from vectordb_bench.backend.filter import FilterOp
 from vectordb_bench.models import TaskConfig
 
-from .cases import CaseLabel, FilteredFixtureCase
+from .cases import CaseLabel, PerformanceCustomDataset
 from .task_runner import CaseRunner, RunningStatus, TaskRunner
 
 log = logging.getLogger(__name__)
@@ -76,12 +76,13 @@ class Assembler:
             for runner in list(runners):
                 if db_instance.filter_supported(runner.ca.filters):
                     continue
-                if isinstance(runner.ca, FilteredFixtureCase):
-                    # A fixture holds several filter types; skip the ones this client cannot run instead of
-                    # rewriting the predicate or failing the whole task.
+                filter_config = getattr(runner.ca, "filter_config", None)
+                if isinstance(runner.ca, PerformanceCustomDataset) and filter_config is not None:
+                    # A custom dataset's explicit filters can mix types (a generated fixture has label and
+                    # int-range cases); skip the ones this client cannot run instead of failing the task.
                     log.warning(
                         f"Skipping {runner.ca.name} on {db.value}: {runner.ca.filters.type.value} filters "
-                        f"({runner.ca.fixture_case['expr']}) are not supported by this client"
+                        f"({filter_config.expr}) are not supported by this client"
                     )
                     runners.remove(runner)
                     continue

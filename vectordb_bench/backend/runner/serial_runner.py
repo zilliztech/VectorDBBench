@@ -245,6 +245,11 @@ class SerialSearchRunner:
             **{f"recall_p{p}": round(float(np.percentile(recalls, p)), 4) for p in (1, 5, 10)},
         }
 
+    def _scored_k(self, gt: list) -> int:
+        # Score against what the filter allows: a filter with 5 matching rows has at most 5 true
+        # neighbors, so K=100 would cap a perfect answer at 0.05.
+        return min(self.k, len(gt)) if self.filters.allows_short_groundtruth else self.k
+
     def search(self, args: tuple[list, object]) -> tuple:
         log.info(f"{mp.current_process().name:14} start search the entire test_data to get recall and latency")
         test_data, ground_truth = args
@@ -282,10 +287,7 @@ class SerialSearchRunner:
                         ndcgs.append(calc_ndcg_fts(self.k, gt, results))
                         mrrs.append(calc_mrr_fts(self.k, gt, results))
                     else:
-                        # Score against what the filter allows: a fixture case with 5 matching rows has
-                        # at most 5 true neighbors, so K=100 would cap a perfect answer at 0.05.
-                        count = min(self.k, len(gt)) if self.filters.allows_short_groundtruth else self.k
-                        recall, ndcg, recall_at = calc_vector_metrics(count, gt, results)
+                        recall, ndcg, recall_at = calc_vector_metrics(self._scored_k(gt), gt, results)
                         recalls.append(recall)
                         ndcgs.append(ndcg)
                         for cutoff, value in recall_at.items():

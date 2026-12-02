@@ -14,7 +14,7 @@ class FilterOp(StrEnum):
 class Filter(BaseModel):
     type: FilterOp
     filter_rate: float = 0.0
-    # Ground truth from a generated fixture can be narrower than K when fewer rows match.
+    # An explicit filter's ground truth can be narrower than K when fewer rows match.
     allows_short_groundtruth: ClassVar[bool] = False
 
     @property
@@ -97,23 +97,23 @@ class LabelFilter(Filter):
         return f"neighbors_{self.label_field}_{self.label_value}.parquet"
 
 
-class FixtureLabelFilter(LabelFilter):
-    """`label_field == label_value` for one case of a generated filtered fixture.
+class ExplicitLabelFilter(LabelFilter):
+    """`label_field == label_value` with an explicit value and ground-truth file.
 
-    The value and ground-truth file come from the fixture's manifest instead of the
-    `label_{p}p` naming, so any client that supports label filters runs it unchanged.
+    Used by a custom dataset's filter (e.g. one case of a generated filtered fixture) instead of
+    the `label_{p}p` naming, so any client that supports label filters runs it unchanged.
     """
 
     allows_short_groundtruth: ClassVar[bool] = True
-    fixture_label_value: str
+    explicit_label_value: str
     gt_file_name: str
-    # Ground-truth rows are min(K, matching_rows) wide; a narrower row means the fixture's K is too small.
+    # Ground-truth rows are min(K, matching_rows) wide; a narrower row means the ground truth's K is too small.
     matching_rows: int
 
     def __init__(self, label_value: str, selectivity: float, gt_file_name: str, matching_rows: int, **kwargs):
         super().__init__(
             label_percentage=selectivity,
-            fixture_label_value=label_value,
+            explicit_label_value=label_value,
             gt_file_name=gt_file_name,
             matching_rows=matching_rows,
             **kwargs,
@@ -121,7 +121,7 @@ class FixtureLabelFilter(LabelFilter):
 
     @property
     def label_value(self) -> str:
-        return self.fixture_label_value
+        return self.explicit_label_value
 
     @property
     def groundtruth_file(self) -> str:
@@ -129,7 +129,7 @@ class FixtureLabelFilter(LabelFilter):
 
 
 class IntRangeFilter(Filter):
-    """filter expr: low <= int_field < high_exclusive, from a generated filtered fixture."""
+    """filter expr: low <= int_field < high_exclusive, with an explicit ground-truth file."""
 
     allows_short_groundtruth: ClassVar[bool] = True
     type: FilterOp = FilterOp.NumRange

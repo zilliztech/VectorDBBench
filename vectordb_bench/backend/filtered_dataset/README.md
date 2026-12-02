@@ -2,8 +2,8 @@
 
 Generates synthetic datasets for filtered search with controlled metadata distributions and
 exact ground truth, so filtered-search results can be reproduced and compared across
-selectivities, skew and vector/metadata correlation. Runner integration is not part of this
-module.
+selectivities, skew and vector/metadata correlation. The last section shows how to run a case
+against a database.
 
 ## Generate and verify
 
@@ -69,7 +69,7 @@ manifest.json
 ```
 
 `train`, `test`, `scalar_labels` and `neighbors.parquet` load through the custom-dataset reader
-as they are; the per-case files are run with the `FilteredFixtureCase` below. Ground truth is ranked by
+as they are; the per-case files are run through the same custom-dataset case, as below. Ground truth is ranked by
 (distance, id), with distances computed in float64, so equal distances are broken by the
 smaller id. A query gets fewer than `k` neighbors when fewer rows match.
 
@@ -98,12 +98,19 @@ both.
 
 ## Run a case against a database
 
-Each manifest case runs as one `FilteredFixtureCase`:
+Each manifest case runs as a `PerformanceCustomDataset` case with an explicit filter.
+`--fixture-dir` and `--fixture-case` fill in the dataset settings, the filter and its
+ground-truth file from `manifest.json`, so the `--custom-dataset-*` options are not needed:
 
 ```shell
 vectordbbench milvushnsw --uri http://localhost:19530 \
-    --case-type FilteredFixtureCase --fixture-dir ./filtered_fixture --fixture-case 00_label_equal_0.01
+    --case-type PerformanceCustomDataset --fixture-dir ./filtered_fixture --fixture-case 00_label_equal_0.01
 ```
+
+Any custom dataset can use the same filter without a manifest by passing `filter_config` in
+the case's `custom_case`: `type` (`label_equal` or `int_range`), `field`, `value` or
+`low`/`high_exclusive`, `gt_name` (the ground-truth file without `.parquet`) and
+`matching_rows` (how many train rows pass, which sets the ground-truth width the case expects).
 
 - Label cases become a label-equality filter on the `labels` column, so every client that
   supports label filters runs them unchanged. Int-range cases need the `NumRange` filter type;
@@ -114,6 +121,6 @@ vectordbbench milvushnsw --uri http://localhost:19530 \
 - Recall is scored against the neighbors the filter allows: a query with 50 matching rows is
   scored out of 50, not out of `k`. `--k` must not exceed the fixture's `k`, or the case fails to
   load (its ground truth is too narrow to score it).
-- The result's `additional_parameters["filtered_fixture"]` records the case, its expression,
+- The result's `additional_parameters["filter_metadata"]` records the case, its expression,
   target and actual selectivity, matching rows and the fixture's metadata distributions, so
   results from different cases can be compared on what was actually run.

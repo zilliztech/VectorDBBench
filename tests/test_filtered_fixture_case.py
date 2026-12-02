@@ -10,14 +10,14 @@ import pyarrow.parquet as pq
 import pytest
 
 from vectordb_bench.backend.assembler import Assembler, FilterNotSupportedError
-from vectordb_bench.backend.cases import CaseType, FilteredFixtureCase
+from vectordb_bench.backend.cases import CaseType, PerformanceCustomDataset
 from vectordb_bench.backend.clients import DB
 from vectordb_bench.backend.clients.api import VectorDB
 from vectordb_bench.backend.clients.milvus.config import FLATConfig, MilvusConfig
 from vectordb_bench.backend.clients.milvus.milvus import Milvus
 from vectordb_bench.backend.clients.test.config import TestConfig, TestIndexConfig
 from vectordb_bench.backend.data_source import DatasetSource
-from vectordb_bench.backend.filter import FilterOp, FixtureLabelFilter, IntRangeFilter, LabelFilter
+from vectordb_bench.backend.filter import ExplicitLabelFilter, FilterOp, IntRangeFilter, LabelFilter
 from vectordb_bench.backend.filtered_dataset import (
     CaseType as FixtureCaseType,
 )
@@ -27,6 +27,7 @@ from vectordb_bench.backend.filtered_dataset import (
     LabelSpec,
     generate_dataset,
 )
+from vectordb_bench.backend.filtered_dataset.case_config import custom_case_config
 from vectordb_bench.backend.runner.concurrent_runner import ConcurrentInsertRunner
 from vectordb_bench.backend.runner.serial_runner import SerialSearchRunner
 from vectordb_bench.cli.cli import get_custom_case_config
@@ -61,12 +62,22 @@ def manifest_case(fixture_dir, case_id):
     return next(case for case in manifest["cases"] if case["case_id"] == case_id)
 
 
+def fixture_custom_case(fixture_dir, case_id):
+    return custom_case_config(fixture_dir, case_id, load_timeout=3600, optimize_timeout=3600)
+
+
+def fixture_case(fixture_dir, case_id) -> PerformanceCustomDataset:
+    custom = fixture_custom_case(fixture_dir, case_id)
+    return CaseConfig(case_id=CaseType.PerformanceCustomDataset, custom_case=custom).case
+
+
 def test_label_case_maps_to_a_label_filter_with_the_manifest_value(fixture_dir):
-    case = FilteredFixtureCase(fixture_dir=str(fixture_dir), fixture_case_id=LABEL_CASE)
+    case = fixture_case(fixture_dir, LABEL_CASE)
     entry = manifest_case(fixture_dir, LABEL_CASE)
 
     filters = case.filters
-    assert isinstance(filters, FixtureLabelFilter)
+    assert isinstance(case, PerformanceCustomDataset)
+    assert isinstance(filters, ExplicitLabelFilter)
     assert filters.type == FilterOp.StrEqual
     assert filters.label_field == "labels"
     assert filters.label_value == entry["condition"]["value"]
@@ -77,7 +88,7 @@ def test_label_case_maps_to_a_label_filter_with_the_manifest_value(fixture_dir):
 
 
 def test_range_case_maps_to_an_int_range_filter(fixture_dir):
-    case = FilteredFixtureCase(fixture_dir=str(fixture_dir), fixture_case_id=RANGE_CASE)
+    case = fixture_case(fixture_dir, RANGE_CASE)
     condition = manifest_case(fixture_dir, RANGE_CASE)["condition"]
 
     filters = case.filters
@@ -89,25 +100,69 @@ def test_range_case_maps_to_an_int_range_filter(fixture_dir):
 
 def test_unknown_case_and_wrong_version_are_rejected(fixture_dir, tmp_path):
     with pytest.raises(ValueError, match="has no case 'nope'"):
-        FilteredFixtureCase(fixture_dir=str(fixture_dir), fixture_case_id="nope")
+        fixture_custom_case(fixture_dir, "nope")
 
     manifest = json.loads((fixture_dir / "manifest.json").read_text())
     manifest["format_version"] = 99
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="unsupported format_version"):
-        FilteredFixtureCase(fixture_dir=str(tmp_path), fixture_case_id=LABEL_CASE)
+        fixture_custom_case(tmp_path, LABEL_CASE)
 
 
-def test_case_config_builds_the_fixture_case(fixture_dir):
-    custom = get_custom_case_config(
-        {"case_type": "FilteredFixtureCase", "fixture_dir": str(fixture_dir), "fixture_case": RANGE_CASE}
+def cli_parameters(**overrides):
+    parameters = {
+        "case_type": "PerformanceCustomDataset",
+        "fixture_dir": None,
+        "fixture_case": None,
+        "custom_case_load_timeout": 36000,
+        "custom_case_optimize_timeout": 36000,
+    }
+    parameters.update(overrides)
+    return parameters
+
+
+def test_cli_fixture_options_fill_in_the_custom_dataset_case(fixture_dir):
+    custom = get_custom_case_config(cli_parameters(fixture_dir=str(fixture_dir), fixture_case=RANGE_CASE))
+    case = CaseConfig(case_id=CaseType.PerformanceCustomDataset, custom_case=custom).case
+    assert isinstance(case, PerformanceCustomDataset)
+    assert case.filter_metadata["case_id"] == RANGE_CASE
+    assert case.load_timeout == 36000
+
+    with pytest.raises(click.UsageError, match="together"):
+        get_custom_case_config(cli_parameters(fixture_dir=str(fixture_dir)))
+
+
+def test_an_explicit_filter_works_without_a_fixture_manifest(fixture_dir):
+    """Any custom dataset can name its filter and ground-truth file directly."""
+    entry = manifest_case(fixture_dir, RANGE_CASE)
+    case = PerformanceCustomDataset(
+        name="my filtered dataset",
+        description="",
+        load_timeout=3600,
+        optimize_timeout=3600,
+        dataset_config={"name": "mine", "dir": str(fixture_dir), "size": 2_000, "dim": 8, "metric_type": "L2"},
+        filter_config={
+            "type": "int_range",
+            "field": "int_attr",
+            "low": entry["condition"]["low"],
+            "high_exclusive": entry["condition"]["high_exclusive"],
+            "gt_name": entry["groundtruth_file"].removesuffix(".parquet"),
+            "matching_rows": entry["matching_rows"],
+        },
     )
-    case = CaseConfig(case_id=CaseType.FilteredFixtureCase, custom_case=custom).case
-    assert isinstance(case, FilteredFixtureCase)
-    assert case.fixture_case_id == RANGE_CASE
+    assert case.filter_metadata is None
+    case.dataset.prepare(filters=case.filters, with_scalar_labels=case.with_scalar_labels)
+    assert case.dataset.gt_data.path.name == entry["groundtruth_file"]
+    assert case.filter_rate == pytest.approx(entry["filter_rate"])
 
-    with pytest.raises(click.UsageError):
-        get_custom_case_config({"case_type": "FilteredFixtureCase", "fixture_dir": None, "fixture_case": None})
+
+def test_invalid_explicit_filters_are_rejected(fixture_dir):
+    custom = fixture_custom_case(fixture_dir, LABEL_CASE)
+    with pytest.raises(ValueError, match="not both"):
+        PerformanceCustomDataset(**custom, use_filter=True, label_percentage=0.01)
+    del custom["filter_config"]["value"]
+    with pytest.raises(ValueError, match="needs a value"):
+        PerformanceCustomDataset(**custom)
 
 
 class OrdinaryLabelFilter(LabelFilter):
@@ -120,8 +175,8 @@ class OrdinaryLabelFilter(LabelFilter):
         return self.gt_file_name
 
 
-def test_short_groundtruth_loads_for_fixture_filters_only(fixture_dir):
-    case = FilteredFixtureCase(fixture_dir=str(fixture_dir), fixture_case_id=LABEL_CASE)
+def test_short_groundtruth_loads_for_explicit_filters_only(fixture_dir):
+    case = fixture_case(fixture_dir, LABEL_CASE)
     matching = manifest_case(fixture_dir, LABEL_CASE)["matching_rows"]
     assert matching < 100
 
@@ -159,7 +214,7 @@ class RecordingDB(VectorDB):
 
 
 def test_recall_is_scored_against_the_neighbors_the_filter_allows(fixture_dir):
-    case = FilteredFixtureCase(fixture_dir=str(fixture_dir), fixture_case_id=LABEL_CASE)
+    case = fixture_case(fixture_dir, LABEL_CASE)
     case.dataset.prepare(filters=case.filters, with_scalar_labels=True)
     truth = [row.tolist() for row in case.dataset.gt_data.iter_rows()]
 
@@ -177,7 +232,7 @@ def test_recall_is_scored_against_the_neighbors_the_filter_allows(fixture_dir):
 
 
 def test_insert_batches_carry_the_range_column(fixture_dir):
-    case = FilteredFixtureCase(fixture_dir=str(fixture_dir), fixture_case_id=RANGE_CASE)
+    case = fixture_case(fixture_dir, RANGE_CASE)
     case.dataset.prepare(filters=case.filters, with_scalar_labels=True)
     runner = ConcurrentInsertRunner(
         RecordingDB([]), case.dataset, normalize=False, filters=case.filters, with_scalar_labels=True
@@ -191,7 +246,7 @@ def test_insert_batches_carry_the_range_column(fixture_dir):
     assert batch["int_data"]["int_attr"] == [written[i] for i in batch["metadata"]]
     assert batch["labels_data"] is not None
 
-    label_case = FilteredFixtureCase(fixture_dir=str(fixture_dir), fixture_case_id=LABEL_CASE)
+    label_case = fixture_case(fixture_dir, LABEL_CASE)
     label_case.dataset.prepare(filters=label_case.filters, with_scalar_labels=True)
     runner.filters = label_case.filters
     runner.dataset = label_case.dataset
@@ -222,14 +277,13 @@ def _task(db, db_config, db_case_config, fixture_dir, case_id):
         db_config=db_config,
         db_case_config=db_case_config,
         case_config=CaseConfig(
-            case_id=CaseType.FilteredFixtureCase,
-            custom_case={"fixture_dir": str(fixture_dir), "fixture_case_id": case_id},
+            case_id=CaseType.PerformanceCustomDataset, custom_case=fixture_custom_case(fixture_dir, case_id)
         ),
         stages=[TaskStage.DROP_OLD, TaskStage.LOAD, TaskStage.SEARCH_SERIAL],
     )
 
 
-def test_assembler_skips_fixture_cases_a_client_cannot_run(fixture_dir, caplog):
+def test_assembler_skips_explicit_filters_a_client_cannot_run(fixture_dir, caplog):
     tasks = [
         _task(DB.Milvus, MilvusConfig(uri="http://localhost:19530"), FLATConfig(), fixture_dir, RANGE_CASE),
         _task(DB.Test, TestConfig(), TestIndexConfig(), fixture_dir, LABEL_CASE),
@@ -238,7 +292,8 @@ def test_assembler_skips_fixture_cases_a_client_cannot_run(fixture_dir, caplog):
     with caplog.at_level(logging.WARNING):
         runner = Assembler.assemble_all("run-id", "task-label", tasks, DatasetSource.S3)
 
-    assert [(r.config.db, r.ca.fixture_case_id) for r in runner.case_runners] == [(DB.Milvus, RANGE_CASE)]
+    kept = [(r.config.db, r.ca.filter_metadata["case_id"]) for r in runner.case_runners]
+    assert kept == [(DB.Milvus, RANGE_CASE)]
     skipped = [rec.getMessage() for rec in caplog.records if "Skipping" in rec.getMessage()]
     assert len(skipped) == 2
     assert any("Label filters" in msg for msg in skipped)
@@ -267,7 +322,7 @@ def test_a_range_case_does_not_reuse_a_label_case_load(fixture_dir):
         _task(DB.Milvus, MilvusConfig(uri="http://localhost:19530"), FLATConfig(), fixture_dir, WIDE_LABEL_CASE),
     ]
     runners = Assembler.assemble_all("run-id", "task-label", tasks, DatasetSource.S3).case_runners
-    keys = {r.ca.fixture_case_id: r.load_reuse_key() for r in runners}
+    keys = {r.ca.filter_metadata["case_id"]: r.load_reuse_key() for r in runners}
 
     # Label cases share one load; the range case needs a collection with the int column.
     assert keys[LABEL_CASE] == keys[WIDE_LABEL_CASE]
@@ -285,8 +340,8 @@ def test_k_above_the_fixture_k_is_rejected(tmp_path):
     )
     generate_dataset(spec, tmp_path)
     case_id = json.loads((tmp_path / "manifest.json").read_text())["cases"][0]["case_id"]
-    case = FilteredFixtureCase(fixture_dir=str(tmp_path), fixture_case_id=case_id)
-    assert case.fixture_case["matching_rows"] > 100
+    case = fixture_case(tmp_path, case_id)
+    assert case.filter_config.matching_rows > 100
 
     # 10-wide ground truth cannot score K=100 when far more than 100 rows match.
     with pytest.raises(ValueError, match="smaller than requested K"):
@@ -299,12 +354,10 @@ def test_saved_result_loads_after_the_fixture_moves(fixture_dir, tmp_path, monke
     moved = tmp_path / "fixture"
     shutil.copytree(fixture_dir, moved)
     monkeypatch.chdir(tmp_path)
-    custom = get_custom_case_config(
-        {"case_type": "FilteredFixtureCase", "fixture_dir": "fixture", "fixture_case": RANGE_CASE}
-    )
-    assert custom["fixture_dir"] == str(moved.resolve())
+    custom = get_custom_case_config(cli_parameters(fixture_dir="fixture", fixture_case=RANGE_CASE))
+    assert custom["dataset_config"]["dir"] == str(moved.resolve())
 
     shutil.rmtree(moved)
-    case = CaseConfig(case_id=CaseType.FilteredFixtureCase, custom_case=custom).case
+    case = CaseConfig(case_id=CaseType.PerformanceCustomDataset, custom_case=custom).case
     assert case.filters.type == FilterOp.NumRange
-    assert case.fixture_report["case_id"] == RANGE_CASE
+    assert case.filter_metadata["case_id"] == RANGE_CASE

@@ -1,14 +1,16 @@
 import json
 import logging
-import pathlib
 from enum import Enum, auto
+from typing import Literal
+
+from pydantic import Field, model_validator
 
 from vectordb_bench import config
 from vectordb_bench.backend.clients.api import MetricType
 from vectordb_bench.backend.filter import (
+    ExplicitLabelFilter,
     Filter,
     FilterOp,
-    FixtureLabelFilter,
     IntFilter,
     IntRangeFilter,
     LabelFilter,
@@ -30,8 +32,6 @@ from .dataset import (
     ParquetDatasetManager,
     get_dataset_manager,
 )
-from .filtered_dataset.generator import MANIFEST_FILE
-from .filtered_dataset.spec import FORMAT_VERSION
 
 log = logging.getLogger(__name__)
 
@@ -83,7 +83,6 @@ class CaseType(Enum):
 
     Custom = 100
     PerformanceCustomDataset = 101
-    FilteredFixtureCase = 102
 
     StreamingPerformanceCase = 200
     StreamingCustomDataset = 201
@@ -169,7 +168,11 @@ class Case(BaseModel):
 
     @property
     def with_scalar_labels(self) -> bool:
-        return self.filters.type == FilterOp.StrEqual or self.payload_profile == PayloadProfile.SCALAR_LABEL
+        # Label and int-range filters both read their column from scalar_labels.
+        return (
+            self.filters.type in (FilterOp.StrEqual, FilterOp.NumRange)
+            or self.payload_profile == PayloadProfile.SCALAR_LABEL
+        )
 
     def check_scalar_labels(self) -> None:
         if self.with_scalar_labels and not self.dataset.data.with_scalar_labels:
@@ -424,6 +427,60 @@ def metric_type_map(s: str) -> MetricType:
     raise RuntimeError(err_msg)
 
 
+class CustomFilterConfig(BaseModel):
+    """An explicit filter for PerformanceCustomDataset, with its own ground-truth file.
+
+    `matching_rows` is how many train rows pass the filter. The filter's ground truth must be
+    min(K, matching_rows) wide, and recall is scored out of that many neighbors.
+    """
+
+    type: Literal["label_equal", "int_range"]
+    field: str
+    # Set for label_equal, which keeps rows whose field equals value.
+    value: str | None = None
+    # Set for int_range, which keeps rows from low (inclusive) to high_exclusive.
+    low: int | None = None
+    high_exclusive: int | None = None
+    # Ground-truth file in the dataset directory, without ".parquet" (like CustomDatasetConfig.gt_name).
+    gt_name: str
+    matching_rows: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _check_operands(self):
+        if self.type == "label_equal" and self.value is None:
+            msg = "a label_equal filter needs a value"
+            raise ValueError(msg)
+        if self.type == "int_range" and (self.low is None or self.high_exclusive is None):
+            msg = "an int_range filter needs low and high_exclusive"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def expr(self) -> str:
+        if self.type == "label_equal":
+            return f'{self.field} == "{self.value}"'
+        return f"{self.field} >= {self.low} and {self.field} < {self.high_exclusive}"
+
+    def to_filter(self, num_rows: int) -> Filter:
+        gt_file = f"{self.gt_name}.parquet"
+        if self.type == "label_equal":
+            return ExplicitLabelFilter(
+                label_value=self.value,
+                selectivity=self.matching_rows / num_rows,
+                gt_file_name=gt_file,
+                matching_rows=self.matching_rows,
+                label_field=self.field,
+            )
+        return IntRangeFilter(
+            int_field=self.field,
+            low=self.low,
+            high_exclusive=self.high_exclusive,
+            filter_rate=1.0 - self.matching_rows / num_rows,
+            gt_file_name=gt_file,
+            matching_rows=self.matching_rows,
+        )
+
+
 class PerformanceCustomDataset(PerformanceCase):
     case_id: CaseType = CaseType.PerformanceCustomDataset
     name: str = "Performance With Custom Dataset"
@@ -432,6 +489,9 @@ class PerformanceCustomDataset(PerformanceCase):
     dataset: DatasetManager
     label_percentage: float | None = None
     use_filter: bool
+    filter_config: CustomFilterConfig | None = None
+    # Recorded with each result, e.g. the generated fixture's selectivity and distributions.
+    filter_metadata: dict | None = None
 
     def __init__(
         self,
@@ -442,9 +502,15 @@ class PerformanceCustomDataset(PerformanceCase):
         dataset_config: dict,
         label_percentage: float | None = None,
         use_filter: bool = False,
+        filter_config: dict | None = None,
+        filter_metadata: dict | None = None,
         **kwargs,
     ):
         dataset_config = CustomDatasetConfig(**dataset_config)
+        if filter_config is not None and use_filter:
+            msg = "use either filter_config or use_filter/label_percentage, not both"
+            raise ValueError(msg)
+        filter_config = CustomFilterConfig(**filter_config) if filter_config is not None else None
         dataset = CustomDataset(
             name=dataset_config.name,
             size=dataset_config.size,
@@ -467,6 +533,8 @@ class PerformanceCustomDataset(PerformanceCase):
             if (use_filter and label_percentage is not None)
             else None
         )
+        if filter_config is not None:
+            filter_rate = 1.0 - filter_config.matching_rows / dataset_config.size
         super().__init__(
             name=name,
             description=description,
@@ -477,132 +545,17 @@ class PerformanceCustomDataset(PerformanceCase):
             use_filter=use_filter,
             label_percentage=label_percentage,
             filter_rate=filter_rate,
+            filter_config=filter_config,
+            filter_metadata=filter_metadata,
         )
 
     @property
     def filters(self) -> Filter:
+        if self.filter_config is not None:
+            return self.filter_config.to_filter(self.dataset.data.size)
         if self.use_filter is True:
             return LabelFilter(label_percentage=self.label_percentage)
         return NonFilter(gt_file_name=self.gt_file)
-
-
-def fixture_manifest_for_case(fixture_dir: str, fixture_case_id: str) -> dict:
-    """The parts of a fixture's manifest.json that FilteredFixtureCase needs for one case."""
-    manifest = json.loads((pathlib.Path(fixture_dir) / MANIFEST_FILE).read_text())
-    return {
-        "format_version": manifest.get("format_version"),
-        "spec": manifest["spec"],
-        "files": manifest["files"],
-        "cases": [case for case in manifest["cases"] if case["case_id"] == fixture_case_id],
-    }
-
-
-class FilteredFixtureCase(PerformanceCase):
-    """One filter case of a fixture written by `vectordb_bench.backend.filtered_dataset`.
-
-    The fixture's base files load as a custom dataset; the filter, its ground truth and the
-    distribution metadata come from the case's entry in manifest.json.
-    """
-
-    case_id: CaseType = CaseType.FilteredFixtureCase
-    fixture_dir: str
-    fixture_case_id: str
-    fixture_case: dict
-    fixture_report: dict
-
-    def __init__(
-        self,
-        fixture_dir: str,
-        fixture_case_id: str,
-        fixture_manifest: dict | None = None,
-        load_timeout: float = config.LOAD_TIMEOUT_DEFAULT,
-        optimize_timeout: float | None = config.OPTIMIZE_TIMEOUT_DEFAULT,
-        **kwargs,
-    ):
-        # A saved result carries the manifest entries it needs (see fixture_manifest_for_case), so it can be
-        # rebuilt after the fixture directory moves; a fresh run reads manifest.json.
-        manifest_path = pathlib.Path(fixture_dir) / MANIFEST_FILE
-        manifest = fixture_manifest or json.loads(manifest_path.read_text())
-        if manifest.get("format_version") != FORMAT_VERSION:
-            msg = f"{manifest_path}: unsupported format_version {manifest.get('format_version')!r}"
-            raise ValueError(msg)
-        cases = {case["case_id"]: case for case in manifest["cases"]}
-        if fixture_case_id not in cases:
-            msg = f"{manifest_path} has no case {fixture_case_id!r}; available: {', '.join(cases)}"
-            raise ValueError(msg)
-        case = cases[fixture_case_id]
-        spec = manifest["spec"]
-        dataset = CustomDataset(
-            name=spec["name"],
-            size=spec["num_train"],
-            dim=spec["dim"],
-            metric_type=metric_type_map(spec["metric_type"]),
-            use_shuffled=False,
-            with_gt=True,
-            dir=str(fixture_dir),
-            file_num=1,
-            train_file=manifest["files"]["train"].removesuffix(".parquet"),
-            test_file=manifest["files"]["test"],
-            scalar_labels_file=manifest["files"]["scalar_labels"],
-        )
-        fixture_report = {
-            "fixture": spec["name"],
-            "case_id": fixture_case_id,
-            "expr": case["expr"],
-            "target_selectivity": case["target_selectivity"],
-            "actual_selectivity": case["actual_selectivity"],
-            "matching_rows": case["matching_rows"],
-            "queries_with_fewer_than_k": case["queries_with_fewer_than_k"],
-            "queries_with_no_unfiltered_match": case["queries_with_no_unfiltered_match"],
-            "expected_queries_with_no_unfiltered_match_if_independent": case[
-                "expected_queries_with_no_unfiltered_match_if_independent"
-            ],
-            "labels": spec["labels"],
-            "int_attr": spec["int_attr"],
-            "seed": spec["seed"],
-        }
-        super().__init__(
-            name=f"Filtered fixture {fixture_case_id} - {spec['name']}",
-            description=f"{case['expr']} (actual selectivity {case['actual_selectivity'] * 100:.2f}%)",
-            dataset=ParquetDatasetManager(data=dataset),
-            load_timeout=load_timeout,
-            optimize_timeout=optimize_timeout,
-            filter_rate=case["filter_rate"],
-            fixture_dir=str(fixture_dir),
-            fixture_case_id=fixture_case_id,
-            fixture_case=case,
-            fixture_report=fixture_report,
-            **kwargs,
-        )
-
-    @property
-    def filters(self) -> Filter:
-        condition = self.fixture_case["condition"]
-        gt_file = self.fixture_case["groundtruth_file"]
-        if condition["op"] == "==":
-            return FixtureLabelFilter(
-                label_value=condition["value"],
-                selectivity=self.fixture_case["actual_selectivity"],
-                gt_file_name=gt_file,
-                matching_rows=self.fixture_case["matching_rows"],
-                label_field=condition["field"],
-            )
-        if condition["op"] == "range":
-            return IntRangeFilter(
-                int_field=condition["field"],
-                low=condition["low"],
-                high_exclusive=condition["high_exclusive"],
-                filter_rate=self.fixture_case["filter_rate"],
-                gt_file_name=gt_file,
-                matching_rows=self.fixture_case["matching_rows"],
-            )
-        msg = f"Unknown fixture filter op {condition['op']!r}"
-        raise ValueError(msg)
-
-    @property
-    def with_scalar_labels(self) -> bool:
-        # An int range reads its column from scalar_labels too.
-        return True
 
 
 class StreamingPerformanceCase(Case):
@@ -1162,7 +1115,6 @@ type2case = {
     CaseType.Performance1024D10M: Performance1024D10M,
     CaseType.Performance1536D50K: Performance1536D50K,
     CaseType.PerformanceCustomDataset: PerformanceCustomDataset,
-    CaseType.FilteredFixtureCase: FilteredFixtureCase,
     CaseType.StreamingPerformanceCase: StreamingPerformanceCase,
     CaseType.StreamingCustomDataset: StreamingCustomDataset,
     CaseType.NewIntFilterPerformanceCase: NewIntFilterPerformanceCase,
