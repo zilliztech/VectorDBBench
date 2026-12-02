@@ -1,4 +1,5 @@
 import json
+import math
 
 import numpy as np
 import pyarrow as pa
@@ -176,6 +177,31 @@ def test_int_range_is_never_empty_when_a_heavy_value_sits_at_the_start():
     assert case.condition["low"] == 0
 
 
+def test_int_range_counts_from_the_first_row_tied_at_the_lower_bound():
+    spec = small_spec(
+        num_train=100,
+        cases=[FilterCaseSpec(type=CaseType.INT_RANGE, target_selectivity=0.6, start_quantile=0.49)],
+    )
+    int_attr = np.array([0] * 50 + [1] * 10 + [2] * 40, dtype=np.int64)
+    [(case, mask)] = build_cases(spec, np.zeros(100, dtype=np.int64), ["label_0"], int_attr)
+    assert (case.condition["low"], case.condition["high_exclusive"]) == (0, 2)
+    assert mask.sum() == 60
+
+
+def test_independence_baseline_samples_without_replacement(tmp_path):
+    spec = small_spec(
+        num_train=10,
+        num_test=100,
+        k=5,
+        labels=LabelSpec(num_values=2, distribution=Distribution.UNIFORM),
+        cases=[FilterCaseSpec(type=CaseType.LABEL_EQUAL, target_selectivity=0.5)],
+    )
+    [case] = generate_dataset(spec, tmp_path)["cases"]
+    assert case["matching_rows"] == 5
+    expected = 100 * math.comb(5, 5) / math.comb(10, 5)
+    assert case["expected_queries_with_no_unfiltered_match_if_independent"] == pytest.approx(expected)
+
+
 def test_cases_that_resolve_to_the_same_filter_are_flagged(tmp_path):
     spec = small_spec(
         labels=LabelSpec(num_values=4, distribution=Distribution.UNIFORM),
@@ -201,6 +227,27 @@ def test_verify_reports_a_tampered_groundtruth(tmp_path):
 
     problems = verify_dataset(tmp_path)
     assert any("do not satisfy the filter" in p for p in problems)
+
+
+def _rewrite_groundtruth(path, edit):
+    table = pq.read_table(path).to_pydict()
+    edit(table)
+    pq.write_table(pa.Table.from_pydict(table, schema=pq.read_schema(path)), path)
+
+
+@pytest.mark.parametrize("bad_id", [-1, 2_000])
+def test_verify_reports_neighbor_ids_out_of_range(tmp_path, bad_id):
+    generate_dataset(small_spec(), tmp_path)
+    _rewrite_groundtruth(tmp_path / "neighbors.parquet", lambda t: t["neighbors_id"][0].__setitem__(0, bad_id))
+    assert any("outside 0..1999" in p for p in verify_dataset(tmp_path))
+
+
+def test_verify_reports_query_ids_that_do_not_match_the_test_file(tmp_path):
+    manifest = generate_dataset(small_spec(), tmp_path)
+    for name in ["neighbors.parquet", manifest["cases"][0]["groundtruth_file"]]:
+        _rewrite_groundtruth(tmp_path / name, lambda t: t["id"].__setitem__(0, 9999))
+    problems = verify_dataset(tmp_path)
+    assert sum("query ids must match" in p for p in problems) == 2
 
 
 def test_verify_reports_a_wrong_selectivity(tmp_path):

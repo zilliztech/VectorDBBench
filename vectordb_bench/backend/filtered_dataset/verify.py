@@ -29,9 +29,10 @@ def _vectors(path: pathlib.Path) -> np.ndarray:
     return emb.flatten().to_numpy().reshape(len(ids), -1).astype(np.float64)
 
 
-def _neighbors(path: pathlib.Path) -> list[np.ndarray]:
+def _neighbors(path: pathlib.Path) -> tuple[np.ndarray, list[np.ndarray]]:
     table = pq.read_table(path)
-    return [np.asarray(row, dtype=np.int64) for row in table.column(NEIGHBORS_FIELD).to_pylist()]
+    query_ids = table.column(ID_FIELD).to_numpy()
+    return query_ids, [np.asarray(row, dtype=np.int64) for row in table.column(NEIGHBORS_FIELD).to_pylist()]
 
 
 def evaluate_condition(condition: dict, metadata: dict[str, np.ndarray]) -> np.ndarray:
@@ -56,6 +57,7 @@ def _reference_distances(query: np.ndarray, rows: np.ndarray, metric_type: Metri
 
 def _check_groundtruth(
     name: str,
+    query_ids: np.ndarray,
     groundtruth: list[np.ndarray],
     mask: np.ndarray,
     train: np.ndarray,
@@ -67,11 +69,17 @@ def _check_groundtruth(
     problems = []
     if len(groundtruth) != len(test):
         return [f"{name}: {len(groundtruth)} ground-truth rows for {len(test)} queries"]
+    # Row i must answer test query i (the test file's ids are already checked to be 0..N-1).
+    if not np.array_equal(query_ids, np.arange(len(test))):
+        problems.append(f"{name}: query ids must match the test file's ids in order")
     matching = np.flatnonzero(mask)
     expected_width = min(k, matching.size)
     for qid, row in enumerate(groundtruth):
         if len(row) != expected_width:
             problems.append(f"{name}: query {qid} has {len(row)} neighbors, expected {expected_width}")
+        # Check bounds before indexing: NumPy would read a negative id as an offset from the end.
+        elif len(row) and (row.min() < 0 or row.max() >= len(train)):
+            problems.append(f"{name}: query {qid} has neighbor ids outside 0..{len(train) - 1}")
         elif len(np.unique(row)) != len(row):
             problems.append(f"{name}: query {qid} repeats a neighbor id")
         elif len(row) and not mask[row].all():
@@ -119,7 +127,7 @@ def verify_dataset(data_dir: str | pathlib.Path, sample_queries: int | None = No
 
     problems = _check_groundtruth(
         files["groundtruth"],
-        _neighbors(root / files["groundtruth"]),
+        *_neighbors(root / files["groundtruth"]),
         np.ones(len(train), dtype=bool),
         train,
         test,
@@ -134,6 +142,8 @@ def verify_dataset(data_dir: str | pathlib.Path, sample_queries: int | None = No
             problems.append(f"{case['case_id']}: manifest says {case['matching_rows']} matching rows, found {matching}")
         if not np.isclose(case["actual_selectivity"], matching / len(train)):
             problems.append(f"{case['case_id']}: recorded selectivity does not match the data")
-        groundtruth = _neighbors(root / case["groundtruth_file"])
-        problems += _check_groundtruth(case["case_id"], groundtruth, mask, train, test, k, metric_type, sample)
+        query_ids, groundtruth = _neighbors(root / case["groundtruth_file"])
+        problems += _check_groundtruth(
+            case["case_id"], query_ids, groundtruth, mask, train, test, k, metric_type, sample
+        )
     return problems
