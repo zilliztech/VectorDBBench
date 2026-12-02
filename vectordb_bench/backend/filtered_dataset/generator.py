@@ -120,6 +120,14 @@ def generate_int_attr(rng: np.random.Generator, vectors: np.ndarray, spec: IntSp
     return out
 
 
+def _probability_of_no_match(num_rows: int, matching: int, k: int) -> float:
+    """Chance that k distinct rows drawn at random include none of the `matching` rows (hypergeometric)."""
+    if k > num_rows - matching:
+        return 0.0
+    remaining = np.arange(k)
+    return float(np.prod((num_rows - matching - remaining) / (num_rows - remaining)))
+
+
 def build_cases(spec: FilteredDatasetSpec, labels: np.ndarray, label_names: list[str], int_attr: np.ndarray):
     """Turn target selectivities into concrete filters, choosing the closest achievable one."""
     n = len(labels)
@@ -143,9 +151,11 @@ def build_cases(spec: FilteredDatasetSpec, labels: np.ndarray, label_names: list
                 condition={"field": LABEL_FIELD, "op": "==", "value": value},
             )
         else:
-            start = int(case_spec.start_quantile * n)
-            low = int(sorted_int[start])
-            end = start + round(target * n)
+            low = int(sorted_int[int(case_spec.start_quantile * n)])
+            # The filter keeps every row equal to `low`, so count from the first of them, not from the
+            # quantile position, which can sit in the middle of a run of ties.
+            first = int(np.searchsorted(sorted_int, low, side="left"))
+            end = first + round(target * n)
             if end >= n:
                 high = int(sorted_int[-1]) + 1
             else:
@@ -248,7 +258,7 @@ def generate_dataset(spec: FilteredDatasetSpec, out_dir: str | pathlib.Path, ove
                 # a much larger count means the metadata is correlated with vector position.
                 "queries_with_no_unfiltered_match": int(np.count_nonzero(pass_rates == 0)),
                 "expected_queries_with_no_unfiltered_match_if_independent": spec.num_test
-                * (1.0 - selectivity) ** unfiltered_k,
+                * _probability_of_no_match(spec.num_train, matching, unfiltered_k),
                 # Set when the closest achievable filter is the same as an earlier case's.
                 "same_condition_as": seen_conditions.get(json.dumps(case.condition, sort_keys=True)),
             }
