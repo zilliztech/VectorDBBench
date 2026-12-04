@@ -36,8 +36,9 @@ from vectordb_bench.backend.clients.rabitqlib.config import (
     RaBitQLibHNSWConfig,
     RaBitQLibIndexConfig,
 )
-from vectordb_bench.backend.clients.rabitqlib.rabitqlib import RaBitQLib
+from vectordb_bench.backend.clients.rabitqlib.rabitqlib import QUERY_ONLY_FIELDS, RaBitQLib
 from vectordb_bench.backend.data_source import DatasetSource
+from vectordb_bench.backend.dataset import CustomDataset
 from vectordb_bench.backend.filter import IntFilter, non_filter
 from vectordb_bench.backend.task_runner import CaseRunner, RunningStatus
 from vectordb_bench.cli.vectordbbench import cli
@@ -268,6 +269,37 @@ class TestReuseAndRejection:
         with pytest.raises(ValueError, match="dataset: built with no recorded dataset"):
             make_db(tmp_path, drop_old=False)
 
+    def test_reuse_accepts_other_query_files(self, tmp_path: Path):
+        # Same training data evaluated with another query set and ground truth: no rebuild.
+        identity = dataset_identity(CaseType.Performance768D1M)
+        vectors, ids = dataset()
+        load(make_db(tmp_path, identity=identity), vectors, ids)
+        make_db(tmp_path, drop_old=False, identity={**identity, "test_file": "other.parquet", "gt_file": "gt.parquet"})
+
+    def test_custom_dataset_reuse_checks_training_files(self, tmp_path: Path):
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        train_file = data_dir / "train.parquet"
+        train_file.write_bytes(b"a" * 64)
+        identity = CustomDataset(
+            name="mine", dir=str(data_dir), size=N, dim=DIM, metric_type=MetricType.L2, file_num=1, use_shuffled=False
+        ).model_dump(mode="json")
+        path = tmp_path / "index"
+        vectors, ids = dataset()
+        load(make_db(path, identity=identity), vectors, ids)
+
+        make_db(path, drop_old=False, identity={**identity, "test_file": "other.parquet"})
+
+        # Replaced in place: same name and size, new contents and mtime.
+        train_file.write_bytes(b"b" * 64)
+        os.utime(train_file, ns=(0, train_file.stat().st_mtime_ns + 10**9))
+        with pytest.raises(ValueError, match="whose training files changed since"):
+            make_db(path, drop_old=False, identity=identity)
+
+        train_file.unlink()
+        with pytest.raises(ValueError, match=r"custom training file .*train\.parquet is missing"):
+            make_db(path, drop_old=False, identity=identity)
+
     def test_requires_dataset_identity(self, tmp_path: Path):
         for identity in (None, {}):
             with pytest.raises(ValueError, match="requires a dataset identity"):
@@ -286,7 +318,9 @@ class TestReuseAndRejection:
             run_id="test", config=task, ca=case.case, status=RunningStatus.PENDING, dataset_source=DatasetSource.S3
         )
         runner.init_db()
-        assert runner.db.dataset_identity == dataset_identity(CaseType.Performance768D1M)
+        full = dataset_identity(CaseType.Performance768D1M)
+        assert runner.db.dataset_identity == {k: v for k, v in full.items() if k not in QUERY_ONLY_FIELDS}
+        assert "test_file" in full
 
     def test_insert_after_build_is_rejected(self, built: Built):
         path, vectors, _ = built

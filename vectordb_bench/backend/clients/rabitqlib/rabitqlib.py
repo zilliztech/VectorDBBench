@@ -50,6 +50,57 @@ MIN_DIM = 64
 MANIFEST_VERSION = 1
 
 
+# Dataset fields that only pick queries, ground truth or filter labels; the built index never depends on them.
+QUERY_ONLY_FIELDS = frozenset(
+    {
+        "with_gt",
+        "test_file",
+        "test_id_field",
+        "test_vector_field",
+        "gt_file",
+        "gt_id_field",
+        "gt_neighbors_field",
+        "with_scalar_labels",
+        "scalar_labels_file_separated",
+        "scalar_labels_file",
+        "scalar_label_percentages",
+        "scalar_int_rates",
+        "label_percentages",
+    }
+)
+
+
+def _training_identity(dataset_identity: dict) -> dict:
+    """The dataset fields a built index depends on, plus custom training-file stats."""
+    identity = {key: value for key, value in dataset_identity.items() if key not in QUERY_ONLY_FIELDS}
+    if identity.get("is_custom"):
+        identity["train_files"] = _train_file_stats(dataset_identity)
+    # Round-trip through JSON so it compares equal to the copy read back from the manifest.
+    return json.loads(json.dumps(identity))
+
+
+def _train_file_stats(dataset_identity: dict) -> dict:
+    """Size and mtime of each custom training file, so files replaced in place are caught.
+
+    shortcut: a copy that keeps size and mtime (cp -p, rsync -a) is not detected; hash contents if that matters.
+    """
+    from vectordb_bench import config
+    from vectordb_bench.backend.dataset import CustomDataset
+
+    data = CustomDataset.model_validate(dataset_identity)
+    # Same location the dataset manager reads from (DatasetManager.data_dir).
+    data_dir = Path(config.DATASET_LOCAL_DIR, data.name.lower(), data.dir_name)
+    stats = {}
+    for name in data.train_files:
+        try:
+            st = (data_dir / name).stat()
+        except FileNotFoundError:
+            msg = f"RaBitQLib: custom training file {data_dir / name} is missing, so the index cannot be checked"
+            raise ValueError(msg) from None
+        stats[name] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+    return stats
+
+
 def _describe(key: str, value: Any) -> str:
     """A short form of a manifest value for error messages; dataset dumps are long."""
     if key == "dataset":
@@ -88,8 +139,7 @@ class RaBitQLib(VectorDB):
         self.index_param = db_case_config.index_param()
         # COSINE and IP both build an "ip" index, but COSINE vectors are normalized first.
         self.metric_type = db_case_config.metric_type.value
-        # Round-trip through JSON so it compares equal to the copy read back from the manifest.
-        self.dataset_identity = json.loads(json.dumps(dataset_identity))
+        self.dataset_identity = _training_identity(dataset_identity)
         self.path = Path(db_config["path"])
         self.path.mkdir(parents=True, exist_ok=True)
         # Every file is named after the index type, so index types can share a path.
@@ -178,8 +228,11 @@ class RaBitQLib(VectorDB):
                 continue
             built, wanted = _describe(key, found[key]), _describe(key, needed)
             if built == wanted:
-                # Same name and size, but other fields differ (another custom dataset, other settings).
-                built += " with other settings"
+                # Same name and size, but other fields differ.
+                same_settings = isinstance(found[key], dict) and {
+                    k: v for k, v in found[key].items() if k != "train_files"
+                } == {k: v for k, v in needed.items() if k != "train_files"}
+                built += " whose training files changed since" if same_settings else " with other settings"
             mismatches.append(f"{key}: built with {built}, this case needs {wanted}")
         if mismatches:
             msg = (
