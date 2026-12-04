@@ -4168,6 +4168,133 @@ WarmPerformanceConfig = [
     ),
 ]
 
+# PolarDB-X configs
+CaseConfigParamInput_IndexType_PolarDBX = CaseConfigInput(
+    label=CaseConfigParamType.IndexType,
+    inputHelp="Select Index Type",
+    inputType=InputType.Option,
+    inputConfig={
+        "options": [
+            IndexType.HNSW.value,
+        ],
+    },
+)
+
+CaseConfigParamInput_M_PolarDBX = CaseConfigInput(
+    label=CaseConfigParamType.M,
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 3,
+        "max": 127,
+        "value": 16,
+    },
+    inputHelp="HNSW M parameter (max degree per node)",
+)
+
+CaseConfigParamInput_EFConstruction_PolarDBX = CaseConfigInput(
+    label=CaseConfigParamType.ef_construction,
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 5,
+        "max": 1000,
+        "value": 200,
+    },
+    inputHelp="ef_construction for HNSW graph building",
+)
+
+CaseConfigParamInput_EFSearch_PolarDBX = CaseConfigInput(
+    label=CaseConfigParamType.ef_search,
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 1,
+        "max": 10000,
+        "value": 64,
+    },
+    inputHelp="ef_search for HNSW queries",
+)
+
+CaseConfigParamInput_InsertWorkers_PolarDBX = CaseConfigInput(
+    label=CaseConfigParamType.insert_workers,
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 1,
+        "max": 64,
+        "value": 1,
+    },
+    inputHelp="Number of concurrent insert worker threads",
+)
+
+CaseConfigParamInput_PostLoadIndex_PolarDBX = CaseConfigInput(
+    label=CaseConfigParamType.post_load_index,
+    inputType=InputType.Bool,
+    inputConfig={
+        "value": True,
+    },
+    inputHelp="Create index after loading (True, recommended for Performance) or before loading (False, recommended for Streaming)",
+)
+
+CaseConfigParamInput_PostLoadIndex_Load_PolarDBX = CaseConfigInput(
+    label=CaseConfigParamType.post_load_index,
+    inputType=InputType.Bool,
+    inputConfig={
+        "value": False,
+    },
+    inputHelp="Create index before loading (False, recommended for Capacity) or after loading (True)",
+)
+
+CaseConfigParamInput_HNSWCacheSize_PolarDBX = CaseConfigInput(
+    label=CaseConfigParamType.hnsw_cache_size,
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 1048576,
+        "max": min(0xFFFFFFFF * 65536, MAX_STREAMLIT_INT),
+        "step": 1024 * 1024,
+        "value": 3 * 1024**3,
+    },
+    inputHelp="Shared HNSW graph cache size in bytes (default: 3 GiB)",
+)
+
+CaseConfigParamInput_WaitTimeout_PolarDBX = CaseConfigInput(
+    label=CaseConfigParamType.wait_timeout,
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 1,
+        "max": 31536000,
+        "value": 600,
+    },
+    inputHelp="Total timeout in seconds for draining the apply backlog",
+)
+
+CaseConfigParamInput_Preload_PolarDBX = CaseConfigInput(
+    label=CaseConfigParamType.preload,
+    inputType=InputType.Bool,
+    inputConfig={
+        "value": False,
+    },
+    inputHelp="Explicitly preload the graph cache during optimize",
+)
+
+PolarDBXLoadConfig = [
+    CaseConfigParamInput_IndexType_PolarDBX,
+    CaseConfigParamInput_M_PolarDBX,
+    CaseConfigParamInput_EFConstruction_PolarDBX,
+    CaseConfigParamInput_InsertWorkers_PolarDBX,
+    CaseConfigParamInput_PostLoadIndex_Load_PolarDBX,
+    CaseConfigParamInput_HNSWCacheSize_PolarDBX,
+]
+
+PolarDBXPerformanceConfig = [
+    CaseConfigParamInput_IndexType_PolarDBX,
+    CaseConfigParamInput_M_PolarDBX,
+    CaseConfigParamInput_EFConstruction_PolarDBX,
+    CaseConfigParamInput_EFSearch_PolarDBX,
+    CaseConfigParamInput_InsertWorkers_PolarDBX,
+    CaseConfigParamInput_PostLoadIndex_PolarDBX,
+    CaseConfigParamInput_HNSWCacheSize_PolarDBX,
+    CaseConfigParamInput_WaitTimeout_PolarDBX,
+    CaseConfigParamInput_Preload_PolarDBX,
+]
+
 CASE_CONFIG_MAP = {
     DB.Warm: {
         CaseLabel.Performance: WarmPerformanceConfig,
@@ -4303,6 +4430,10 @@ CASE_CONFIG_MAP = {
     DB.KiviDB: {
         CaseLabel.Load: KiviDBLoadConfig,
         CaseLabel.Performance: KiviDBPerformanceConfig,
+    },
+    DB.PolarDBX: {
+        CaseLabel.Load: PolarDBXLoadConfig,
+        CaseLabel.Performance: PolarDBXPerformanceConfig,
     },
 }
 

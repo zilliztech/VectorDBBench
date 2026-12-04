@@ -90,6 +90,7 @@ All the database client supported
 | alisql                   | `pip install vectordb-bench[alisql]`      |
 | polardb                  | `pip install vectordb-bench[polardb]`       |
 | polardb_pg               | `pip install vectordb-bench[pgvector]`      |
+| polardbx                 | `pip install 'vectordb-bench[polardbx]'`    |
 | doris                    | `pip install vectordb-bench[doris]`         |
 | turso                    | `pip install vectordb-bench[turso]`         |
 | zvec                     | `pip install vectordb-bench[zvec]`          |
@@ -1059,6 +1060,25 @@ To list the options for Databend, execute `vectordbbench databend --help`. The f
   --recluster                     In optimize, CLUSTER BY the vector column and
                                   RECLUSTER FINAL (k-means block layout)
 ```
+
+### Run PolarDB-X from command line
+
+The PolarDB-X adapter supports both PolarDB-X Standard Edition (DN) and Enterprise Edition (CN + DN) with native `VECTOR` and HNSW indexes (`L2`, `COSINE`, `IP`, ID range filters, and label equality filters).
+
+```shell
+vectordbbench polardbxhnsw \
+  --case-type Performance768D1M \
+  --username <db_user> \
+  --password '<db_password>' \
+  --host <dn_host> \
+  --port <dn_port> \
+  --database vectordbbench \
+  --m 16 \
+  --ef-construction 200 \
+  --ef-search 64
+```
+
+Run `vectordbbench polardbxhnsw --help` for all options and see the [PolarDB-X adapter guide](vectordb_bench/backend/clients/polardbx/README.md). Performance cases default to post-load indexing (`--post-load-index`), while Capacity and Streaming cases default to inline indexing (`--create-index-before-load`).
 
 #### Using a configuration file.
 
