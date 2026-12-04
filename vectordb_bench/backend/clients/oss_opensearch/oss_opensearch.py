@@ -27,7 +27,7 @@ VERSION_SPECIFIC_SETTING_RULES = [
     {
         "name": "knn.advanced.approximate_threshold",
         "applies": lambda version, _: version >= Version("3.0"),
-        "value": lambda _: "-1",
+        "value": lambda case_config: "-1" if case_config.force_merge_enabled else "0",
     },
     {
         "name": "knn.derived_source.enabled",

@@ -5,6 +5,7 @@ import types
 
 import pytest
 from click.testing import CliRunner
+from packaging.version import Version
 
 
 class _FakeOpenSearch:
@@ -501,3 +502,19 @@ def test_oss_opensearch_int_id_col_name_bulk_and_cli(monkeypatch: pytest.MonkeyP
         {"index": {"_index": "cohere_10m_filtered", "_id": 9000001}},
         {"embedding": [0.1, 0.2], "id": 9000001},
     ]
+
+
+@pytest.mark.parametrize(
+    ("version_str", "force_merge_enabled", "expected"),
+    [("3.0.0", True, "-1"), ("3.0.0", False, "0"), ("2.11.1", False, None)],
+)
+def test_oss_opensearch_approximate_threshold_matches_force_merge(
+    version_str: str, force_merge_enabled: bool, expected: str | None
+):
+    db = OSSOpenSearch.__new__(OSSOpenSearch)
+    db.case_config = OSSOpenSearchIndexConfig(force_merge_enabled=force_merge_enabled)
+    settings = db._get_version_specific_settings(Version(version_str))
+    if expected is None:
+        assert "knn.advanced.approximate_threshold" not in settings
+    else:
+        assert settings["knn.advanced.approximate_threshold"] == expected
