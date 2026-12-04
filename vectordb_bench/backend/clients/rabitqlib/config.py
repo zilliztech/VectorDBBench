@@ -10,7 +10,7 @@ from __future__ import annotations
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..api import DBCaseConfig, DBConfig, IndexType, MetricType
 
@@ -44,7 +44,7 @@ class RaBitQLibIndexConfig(BaseModel, DBCaseConfig):
 
     index: IndexType
     metric_type: MetricType | None = None
-    seed: int = 100
+    seed: int = Field(100, ge=0, le=2**32 - 1)
     build_threads: int = 0
 
     def library_metric(self) -> str:

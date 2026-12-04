@@ -19,9 +19,10 @@ def require_performance_case(case_type: str) -> None:
     load buffer, and streaming cases would search before an index exists.
     """
     label = type2case[CaseType[case_type]].model_fields["label"].default
-    if label != CaseLabel.Performance:
+    # The multi-tenant case is labelled Performance but needs per-tenant search.
+    if label != CaseLabel.Performance or CaseType[case_type] == CaseType.CloudMultiTenantSearchCase:
         msg = (
-            f"rabitqlib indexes support performance cases only, not {case_type} ({label.name}): "
+            f"rabitqlib indexes support static performance cases only, not {case_type} ({label.name}): "
             "the index is built once, after all vectors are loaded"
         )
         raise click.BadParameter(msg, param_hint="'--case-type'")
@@ -38,7 +39,7 @@ class RaBitQLibTypedDict(CommonTypedDict):
         int,
         click.option(
             "--seed",
-            type=int,
+            type=click.IntRange(0, 2**32 - 1),
             default=100,
             show_default=True,
             help=(

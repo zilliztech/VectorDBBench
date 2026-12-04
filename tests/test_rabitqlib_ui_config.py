@@ -80,6 +80,7 @@ def test_ui_offers_only_performance_cases(dbs: list[DB]):
         CaseType.StreamingCustomDataset,
         CaseType.FTSBm25Performance,
         CaseType.CloudInsertCase,
+        CaseType.CloudMultiTenantSearchCase,
     ],
 )
 def test_task_construction_rejects_non_performance_cases(tmp_path: Path, case_type: CaseType):

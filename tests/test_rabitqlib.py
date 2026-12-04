@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from click.testing import CliRunner
+from pydantic import ValidationError
 
 # CI sets RABITQLIB_REQUIRED where the extra is installed, so a broken install fails instead of skipping.
 if os.environ.get("RABITQLIB_REQUIRED"):
@@ -446,6 +447,7 @@ class TestReuseAndRejection:
             "CloudInsertCase",
             "CloudColdLatencyCase",
             "FTSBm25Performance",
+            "CloudMultiTenantSearchCase",
         ],
     )
     def test_cli_rejects_non_performance_cases_before_running(
@@ -465,11 +467,21 @@ class TestReuseAndRejection:
         [
             ct.name
             for ct in CaseType
-            if ct in type2case and type2case[ct].model_fields["label"].default == CaseLabel.Performance
+            if ct in type2case
+            and type2case[ct].model_fields["label"].default == CaseLabel.Performance
+            and ct != CaseType.CloudMultiTenantSearchCase
         ],
     )
     def test_cli_accepts_performance_cases(self, case_type: str):
         rabitqlib_cli.require_performance_case(case_type)
+
+    @pytest.mark.parametrize("seed", ["-1", str(2**32)])
+    def test_cli_rejects_out_of_range_seed(self, tmp_path: Path, seed: str):
+        result = CliRunner().invoke(cli, ["rabitqlibhnsw", "--path", str(tmp_path), "--seed", seed])
+        assert result.exit_code == 2, result.output
+        assert "--seed" in result.output
+        with pytest.raises(ValidationError):
+            RaBitQLibHNSWConfig(seed=int(seed))
 
     def test_search_without_index_raises(self, tmp_path: Path):
         db = make_db(tmp_path)
