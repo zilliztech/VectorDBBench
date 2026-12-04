@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 class OSSOpenSearchTypedDict(TypedDict):
     index_name: Annotated[str, click.option("--index-name", type=str, help="Db index name", default="vdb_bench_index")]
+    id_col_name: Annotated[str, click.option("--id-col-name", type=str, help="Db id column name", default="_id")]
     host: Annotated[str, click.option("--host", type=str, help="Db host", required=True)]
     port: Annotated[int, click.option("--port", type=int, default=80, help="Db Port")]
     user: Annotated[str, click.option("--user", type=str, help="Db User")]
@@ -142,6 +143,16 @@ class OSSOpenSearchTypedDict(TypedDict):
         ),
     ]
 
+    knn_derived_source_enabled: Annotated[
+        bool,
+        click.option(
+            "--knn-derived-source-enabled/--no-knn-derived-source-enabled",
+            default=False,
+            show_default=True,
+            help="Enable k-NN derived source for OpenSearch 3.0+",
+        ),
+    ]
+
 
 class OSSOpenSearchHNSWTypedDict(CommonTypedDict, OSSOpenSearchTypedDict, HNSWFlavor1): ...
 
@@ -177,12 +188,14 @@ def OSSOpenSearch(**parameters: Unpack[OSSOpenSearchHNSWTypedDict]):
             quantization_type=OSSOpenSearchQuantization(parameters["quantization_type"]),
             confidence_interval=parameters["confidence_interval"],
             clip=parameters["clip"],
+            knn_derived_source_enabled=parameters["knn_derived_source_enabled"],
         )
 
     run(
         db=DB.OSSOpenSearch,
         db_config=OSSOpenSearchConfig(
             index_name=parameters["index_name"],
+            id_col_name=parameters["id_col_name"],
             host=parameters["host"],
             port=parameters["port"],
             user=parameters["user"],

@@ -14,7 +14,33 @@ from vectordb_bench.cli.cli import (
 DBTYPE = DB.ElasticCloud
 
 
+def _build_elastic_config(parameters: dict):
+    from .config import ElasticCloudConfig
+
+    return ElasticCloudConfig(
+        db_label=parameters["db_label"],
+        cloud_id=SecretStr(parameters["cloud_id"]) if parameters["cloud_id"] else None,
+        scheme=parameters["scheme"],
+        host=parameters["host"],
+        port=parameters["port"],
+        user=parameters["user"],
+        password=SecretStr(parameters["password"]),
+        index_name=parameters["index_name"],
+    )
+
+
 class ElasticCloudTypedDict(TypedDict):
+    index_name: Annotated[
+        str,
+        click.option(
+            "--index-name",
+            type=str,
+            help="Elasticsearch index name",
+            required=False,
+            default="vdb_bench_indice",
+            show_default=True,
+        ),
+    ]
     cloud_id: Annotated[
         str,
         click.option(
@@ -213,19 +239,11 @@ class ElasticCloudHNSWTypedDict(CommonTypedDict, ElasticCloudTypedDict):
 @click_parameter_decorators_from_typed_dict(ElasticCloudHNSWTypedDict)
 def ElasticCloudHNSW(**parameters: Unpack[ElasticCloudHNSWTypedDict]):
     from ..api import IndexType
-    from .config import ElasticCloudConfig, ElasticCloudIndexConfig, ESElementType
+    from .config import ElasticCloudIndexConfig, ESElementType
 
     run(
         db=DBTYPE,
-        db_config=ElasticCloudConfig(
-            db_label=parameters["db_label"],
-            cloud_id=SecretStr(parameters["cloud_id"]) if parameters["cloud_id"] else None,
-            scheme=parameters["scheme"],
-            host=parameters["host"],
-            port=parameters["port"],
-            user=parameters["user"],
-            password=SecretStr(parameters["password"]),
-        ),
+        db_config=_build_elastic_config(parameters),
         db_case_config=ElasticCloudIndexConfig(
             index=IndexType.ES_HNSW,
             M=parameters["m"],
@@ -249,19 +267,11 @@ def ElasticCloudHNSW(**parameters: Unpack[ElasticCloudHNSWTypedDict]):
 @click_parameter_decorators_from_typed_dict(ElasticCloudHNSWTypedDict)
 def ElasticCloudHNSWInt8(**parameters: Unpack[ElasticCloudHNSWTypedDict]):
     from ..api import IndexType
-    from .config import ElasticCloudConfig, ElasticCloudIndexConfig, ESElementType
+    from .config import ElasticCloudIndexConfig, ESElementType
 
     run(
         db=DBTYPE,
-        db_config=ElasticCloudConfig(
-            db_label=parameters["db_label"],
-            cloud_id=SecretStr(parameters["cloud_id"]) if parameters["cloud_id"] else None,
-            scheme=parameters["scheme"],
-            host=parameters["host"],
-            port=parameters["port"],
-            user=parameters["user"],
-            password=SecretStr(parameters["password"]),
-        ),
+        db_config=_build_elastic_config(parameters),
         db_case_config=ElasticCloudIndexConfig(
             index=IndexType.ES_HNSW_INT8,
             M=parameters["m"],
@@ -285,19 +295,11 @@ def ElasticCloudHNSWInt8(**parameters: Unpack[ElasticCloudHNSWTypedDict]):
 @click_parameter_decorators_from_typed_dict(ElasticCloudHNSWTypedDict)
 def ElasticCloudHNSWInt4(**parameters: Unpack[ElasticCloudHNSWTypedDict]):
     from ..api import IndexType
-    from .config import ElasticCloudConfig, ElasticCloudIndexConfig, ESElementType
+    from .config import ElasticCloudIndexConfig, ESElementType
 
     run(
         db=DBTYPE,
-        db_config=ElasticCloudConfig(
-            db_label=parameters["db_label"],
-            cloud_id=SecretStr(parameters["cloud_id"]) if parameters["cloud_id"] else None,
-            scheme=parameters["scheme"],
-            host=parameters["host"],
-            port=parameters["port"],
-            user=parameters["user"],
-            password=SecretStr(parameters["password"]),
-        ),
+        db_config=_build_elastic_config(parameters),
         db_case_config=ElasticCloudIndexConfig(
             index=IndexType.ES_HNSW_INT4,
             M=parameters["m"],
@@ -321,19 +323,11 @@ def ElasticCloudHNSWInt4(**parameters: Unpack[ElasticCloudHNSWTypedDict]):
 @click_parameter_decorators_from_typed_dict(ElasticCloudHNSWTypedDict)
 def ElasticCloudHNSWBBQ(**parameters: Unpack[ElasticCloudHNSWTypedDict]):
     from ..api import IndexType
-    from .config import ElasticCloudConfig, ElasticCloudIndexConfig, ESElementType
+    from .config import ElasticCloudIndexConfig, ESElementType
 
     run(
         db=DBTYPE,
-        db_config=ElasticCloudConfig(
-            db_label=parameters["db_label"],
-            cloud_id=SecretStr(parameters["cloud_id"]) if parameters["cloud_id"] else None,
-            scheme=parameters["scheme"],
-            host=parameters["host"],
-            port=parameters["port"],
-            user=parameters["user"],
-            password=SecretStr(parameters["password"]),
-        ),
+        db_config=_build_elastic_config(parameters),
         db_case_config=ElasticCloudIndexConfig(
             index=IndexType.ES_HNSW_BBQ,
             M=parameters["m"],
