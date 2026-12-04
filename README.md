@@ -71,7 +71,7 @@ All the database client supported
 | pinecone                 | `pip install vectordb-bench[pinecone]`      |
 | weaviate                 | `pip install vectordb-bench[weaviate]`      |
 | elastic, aliyun_elasticsearch| `pip install vectordb-bench[elastic]`       |
-| pgvector, pgvectorscale, pgdiskann, alloydb, vectorchord, lakebase_vector | `pip install vectordb-bench[pgvector]`      |
+| pgvector, pgvectorscale, pgdiskann, alloydb, vectorchord, lakebase_vector, pgsvs | `pip install vectordb-bench[pgvector]`      |
 | pgvecto.rs               | `pip install vectordb-bench[pgvecto_rs]`    |
 | redis                    | `pip install vectordb-bench[redis]`         |
 | valkey                   | `pip install vectordb-bench[valkey]`        |
@@ -99,6 +99,7 @@ All the database client supported
 | volc_mysql               | `pip install vectordb-bench[volc_mysql]`    |
 | adbpg                    | `pip install vectordb-bench[adbpg]`         |
 | rabitqlib                | `pip install vectordb-bench[rabitqlib]`     |
+| databend                 | `pip install vectordb-bench[databend]`      |
 
 ### Run
 
@@ -179,6 +180,10 @@ exactly `nq` vectors, wrapping through the query dataset as needed.
 
 Other backends and streaming, full-text, cold-latency and multi-tenant cases reject
 `nq > 1` before data loading.
+
+Result JSON also records `recall_min`, `recall_p1`, `recall_p5`, and `recall_p10` across serial-search queries.
+Percentiles use linear interpolation; lower values describe the worst-recall queries. These fields are `null` when
+recall is not measured. Streaming results record the corresponding per-stage values in `st_recall_*_list`.
 
 Use `--note` or `--note-file` to preserve deployment, resource, client, network, and constraint context in each result JSON under `task_config.db_config.note`. The options are mutually exclusive. Prefer `--note-file` for structured or multiline context, and never include credentials, tokens, or sensitive connection details.
 
@@ -544,6 +549,35 @@ Options:
   --num-concurrency TEXT          Comma-separated list of concurrency values  [default: 1,5,10,20,30,40,60,80]
   --help                          Show this message and exit.
 ```
+
+### Run turbopuffer from command line
+
+```shell
+vectordbbench turbopuffer \
+  --api-key "$TURBOPUFFER_API_KEY" --region "byoc" --api-base-url "https://<cluster endpoint>" \
+  --case-type Performance768D1M \
+  --insert-batch-size 10000 --load-concurrency 32 --disable-backpressure \
+  --probes 200 --vector-type f16 \
+  --num-concurrency 10,40,80,160
+```
+
+For the 10M Cohere dataset use `--case-type Performance768D10M`.
+
+turbopuffer-specific options:
+| Option | Description |
+|--------|-------------|
+| `--region` | turbopuffer region, e.g. `gcp-us-central1`, `aws-us-east-1` (required) |
+| `--namespace` | Namespace to write to (default: `vdbbench_test`) |
+| `--metric-type` | `COSINE` or `L2` (default: `COSINE`) |
+| `--consistency-level` | `strong` or `eventual` (default: `eventual`) |
+| `--probes` | ANN probes per query. Unset uses the server default (dynamic) |
+| `--vector-type` | Stored vector element type, `f32` or `f16` (default: `f32`). `f16` halves storage; the wire format stays `f32` |
+| `--disable-backpressure` | Don't reject writes when indexing falls behind. Recommended for bulk loads; the benchmark waits for indexing to finish before searching anyway |
+| `--pin-namespace` / `--pin-replicas` | Pin the namespace to dedicated nodes before the run |
+
+Each write is one request, so use a large `--insert-batch-size` (10000 is a good start; batches can be up to 512 MB). Set `--load-concurrency` to about 2x the vCPUs of the client; each worker holds one batch in memory (~400 MB at 1536 dims), so lower it on a small box. Run from the same cloud region as the namespace.
+
+To list all options, run `vectordbbench turbopuffer --help`.
 
 ### Run OceanBase from command line
 
@@ -1004,10 +1038,11 @@ To list the options for HNSW-RaBitQ, execute `vectordbbench rabitqlibhnsw --help
 ```text
   --path TEXT                     Directory for the load buffer and the built
                                   index  [required]
-  --seed INTEGER                  Seed for the rotation, k-means and graph
+  --seed INTEGER RANGE            Seed for the rotation, k-means and graph
                                   levels; the graph also depends on load order
                                   and build threads, so builds are not bit-
-                                  for-bit reproducible  [default: 100]
+                                  for-bit reproducible  [default: 100;
+                                  0<=x<=4294967295]
   --build-threads INTEGER RANGE   Build worker threads; 0 uses every CPU,
                                   capped by OMP_NUM_THREADS  [default: 0;
                                   x>=0]
@@ -1024,6 +1059,48 @@ To list the options for HNSW-RaBitQ, execute `vectordbbench rabitqlibhnsw --help
                                   200; 1<=x<=4096]
   --ef-search INTEGER RANGE       HNSW search breadth; raised to k when
                                   smaller  [default: 128; 1<=x<=65536]
+```
+
+### Run Databend from command line
+
+Databend is a lakehouse with a native `Vector` type and an HNSW vector index with SQ8 quantization. Install the client with `pip install vectordb-bench[databend]`. Rows are loaded as Arrow streams; the index is created before the load by default, or in `optimize` with `--create-index-after-load`.
+
+```shell
+vectordbbench databend \
+  --case-type Performance768D1M \
+  --host <db_host> \
+  --port 8000 \
+  --user root \
+  --password '<db_password>' \
+  --database default \
+  --m 16 \
+  --ef-construction 64 \
+  --ef-runtime 400 \
+  --refine-factor 2 \
+  --num-concurrency '1,10,20,40' \
+  --concurrency-duration 30 \
+  --task-label <task_label> \
+  --db-label <db_label>
+```
+
+To list the options for Databend, execute `vectordbbench databend --help`. The following are some Databend-specific command-line options.
+
+```text
+  --host TEXT                     DB host  [required]
+  --port INTEGER                  DB Port  [default: 8000]
+  --user TEXT                     DB user  [default: root]
+  --password TEXT                 DB password
+  --database TEXT                 Database of the benchmark table  [default: default]
+  --secure                        Connect over TLS
+  --m INTEGER                     hnsw m
+  --ef-construction INTEGER       hnsw ef-construction
+  --ef-runtime INTEGER            Query setting vector_search_ef
+  --refine-factor INTEGER         Create the index with refine = true (FP16 data)
+                                  and query with this vector_refine_factor
+  --create-index-after-load       Create the vector index in optimize, after the
+                                  load, instead of before it
+  --recluster                     In optimize, CLUSTER BY the vector column and
+                                  RECLUSTER FINAL (k-means block layout)
 ```
 
 #### Using a configuration file.
@@ -1443,20 +1520,17 @@ from vectordb_bench.backend.clients import DB
 
 
 class ZillizTypedDict(CommonTypedDict):
-    uri: Annotated[
-        str, click.option("--uri", type=str, help="uri connection string", required=True)
-    ]
-    user_name: Annotated[
-        str, click.option("--user-name", type=str, help="Db username", required=True)
-    ]
+    uri: Annotated[str, click.option("--uri", type=str, help="uri connection string", required=True)]
+    user_name: Annotated[str, click.option("--user-name", type=str, help="Db username", required=True)]
     password: Annotated[
         str,
-        click.option("--password",
-                     type=str,
-                     help="Zilliz password",
-                     default=lambda: os.environ.get("ZILLIZ_PASSWORD", ""),
-                     show_default="$ZILLIZ_PASSWORD",
-                     ),
+        click.option(
+            "--password",
+            type=str,
+            help="Zilliz password",
+            default=lambda: os.environ.get("ZILLIZ_PASSWORD", ""),
+            show_default="$ZILLIZ_PASSWORD",
+        ),
     ]
     level: Annotated[
         str,

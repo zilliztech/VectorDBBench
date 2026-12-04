@@ -222,9 +222,23 @@ class CaseConfigParamType(Enum):
     max_scan_points = "max_scan_points"
     auto_reduction = "auto_reduction"
 
+    # SeekDB parameters
+    reset_resource_limits = "reset_resource_limits"
+
     # LanceDB scalar index, independent of the vector index selection.
     scalar_index = "scalar_index"
     scalar_column = "scalar_column"
+
+    # PgSVS (vamana) parameters
+    alpha = "alpha"
+    compression_type = "compression_type"
+    compression_primary = "compression_primary"
+    compression_secondary = "compression_secondary"
+    build_window_size = "build_window_size"
+    search_window_size = "search_window_size"
+    use_search_history = "use_search_history"
+    leanvec_dims = "leanvec_dims"
+    normalize_cosine = "normalize_cosine"
 
 
 class CustomizedCase(BaseModel):

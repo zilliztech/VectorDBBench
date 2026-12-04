@@ -56,7 +56,7 @@ test = [
     "pytest",
     "psycopg",
     "psycopg-binary",
-    "pgvector",
+    "pgvector>=0.4.0",
 ]
 restful         = [ "flask" ]
 qdrant          = [ "qdrant-client" ]
@@ -65,7 +65,7 @@ weaviate        = [ "weaviate-client" ]
 elastic         = [ "elasticsearch" ]
 # For elastic and aliyun_elasticsearch
 
-pgvector        = [ "psycopg", "psycopg-binary", "pgvector" ]
+pgvector        = [ "psycopg", "psycopg-binary", "pgvector>=0.4.0" ]
 # for pgvector, pgvectorscale, pgdiskann, alloydb, lakebase_vector, and PolarDB for PostgreSQL HNSW
 
 pgvecto_rs      = [ "pgvecto_rs[psycopg3]>=0.2.2" ]
@@ -87,7 +87,7 @@ oceanbase       = [ "mysql-connector-python" ]
 alisql          = [ "mysqlclient" ]
 polardb         = [ "PyMySQL" ]
 doris           = [ "doris-vector-search" ]
-turbopuffer     = [ "turbopuffer" ]
+turbopuffer     = [ "turbopuffer", "numpy", "orjson" ]
 turso           = [ "pyturso>=0.8.3,<0.9.0" ]
 zvec            = [ "zvec>=0.7.0" ]
 warm            = [ "warm-python==0.6.4", "numpy" ]
@@ -99,6 +99,7 @@ pinot           = [ "requests" ]
 adbpg           = [ "psycopg", "psycopg-binary", "pgvector" ]
 houyidb         = [ "requests", "psycopg[binary]>=3.1" ]
 rabitqlib       = [ "rabitqlib>=0.8.3,<0.10" ]
+databend        = [ "databend-driver>=0.34.3" ]
 
 [project.urls]
 Repository  = "https://github.com/zilliztech/VectorDBBench"

@@ -37,6 +37,7 @@ from ..backend.clients.milvus.cli import MilvusAutoIndex, MilvusFTS
 from ..backend.clients.oceanbase.cli import OceanBaseHNSW, OceanBaseIVF
 from ..backend.clients.oss_opensearch.cli import OSSOpenSearch
 from ..backend.clients.pgdiskann.cli import PgDiskAnn
+from ..backend.clients.pgsvs.cli import PgSVS
 from ..backend.clients.pgvecto_rs.cli import PgVectoRSHNSW, PgVectoRSIVFFlat
 from ..backend.clients.pgvector.cli import PgVectorHNSW
 from ..backend.clients.pgvectorscale.cli import PgVectorScaleDiskAnn
@@ -67,11 +68,13 @@ from ..backend.clients.warm.cli import Warm
 from ..backend.clients.weaviate_cloud.cli import Weaviate
 from ..backend.clients.zilliz_cloud.cli import ZillizAutoIndex
 from ..backend.clients.zvec.cli import Zvec
+from ..backend.clients.databend.cli import Databend
 from .batch_cli import BatchCli
 from .cli import cli
 
 cli.add_command(AdbpgNova)
 cli.add_command(PgVectorHNSW)
+cli.add_command(PgSVS)
 cli.add_command(PolarDBPgHNSW)
 cli.add_command(PgVectoRSHNSW)
 cli.add_command(PgVectoRSIVFFlat)
@@ -139,6 +142,7 @@ cli.add_command(SeekDBHNSW)
 cli.add_command(VolcMySQLHNSW)
 cli.add_command(HouyiDB)
 cli.add_command(RaBitQLibHNSW)
+cli.add_command(Databend)
 
 
 if __name__ == "__main__":

@@ -63,6 +63,7 @@ class IndexType(StrEnum):
     BTREE = "BTREE"
     RABITQLIB_HNSW = "rabitqlib_hnsw"
     NONE = "NONE"
+    PGSVS_VAMANA = "vamana"
 
 
 class SQType(StrEnum):
