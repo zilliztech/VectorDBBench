@@ -71,8 +71,11 @@ class RaBitQLibIndexConfig(BaseModel, DBCaseConfig):
         """Load an index saved by the client."""
 
     @abstractmethod
-    def search_kwargs(self, k: int) -> dict:
-        """Keyword arguments of the index's ``search`` besides queries and k, from ``search_param()``."""
+    def search_args(self, k: int) -> tuple:
+        """Positional arguments of the index's ``search`` after queries and k, from ``search_param()``.
+
+        Positional because rabitqlib renamed them across versions (``ef`` in 0.8, ``ef_search`` in 0.9).
+        """
 
 
 class RaBitQLibHNSWConfig(RaBitQLibIndexConfig):
@@ -119,9 +122,9 @@ class RaBitQLibHNSWConfig(RaBitQLibIndexConfig):
 
         return rabitqlib.HnswIndex.load(path)
 
-    def search_kwargs(self, k: int) -> dict:
+    def search_args(self, k: int) -> tuple:
         # HNSW needs a candidate list of at least k.
-        return {"ef": max(self.search_param()["ef"], k)}
+        return (max(self.search_param()["ef"], k),)
 
 
 _rabitqlib_case_config: dict[IndexType, type[RaBitQLibIndexConfig]] = {

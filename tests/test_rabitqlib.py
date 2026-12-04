@@ -144,10 +144,10 @@ class TestConfig:
         with pytest.raises(TypeError, match="abstract"):
             RaBitQLibIndexConfig(index=IndexType.RABITQLIB_HNSW)
 
-    def test_search_kwargs_come_from_search_param(self):
+    def test_search_args_come_from_search_param(self):
         config = RaBitQLibHNSWConfig(metric_type=MetricType.L2, ef_search=300)
-        assert config.search_kwargs(k=10) == {"ef": 300}
-        assert config.search_kwargs(k=500) == {"ef": 500}
+        assert config.search_args(k=10) == (300,)
+        assert config.search_args(k=500) == (500,)
 
     def test_registration(self):
         assert DB.RaBitQLib.init_cls is RaBitQLib

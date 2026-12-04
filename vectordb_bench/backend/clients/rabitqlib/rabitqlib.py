@@ -44,7 +44,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # Library point ID for an empty result slot (k above the number of points).
-MISSING_ID = np.iinfo(np.uint32).max
 # The rabitqlib indexes reject smaller dimensions.
 MIN_DIM = 64
 MANIFEST_VERSION = 1
@@ -369,9 +368,9 @@ class RaBitQLib(VectorDB):
             raise RuntimeError(msg)
         return self._index
 
-    def _search_kwargs(self, k: int) -> dict:
-        # One thread per query: concurrency comes from the runner's processes.
-        return {**self.case_config.search_kwargs(k), "num_threads": 1}
+    def _ids(self, row: np.ndarray) -> list[int]:
+        # Unfilled slots are uint32 max in rabitqlib 0.8 and -1 in 0.9; both fall outside id_map.
+        return self._id_map[row[(row >= 0) & (row < len(self._id_map))]].tolist()
 
     def search_embedding(
         self,
@@ -386,10 +385,11 @@ class RaBitQLib(VectorDB):
         point_ids, _ = index.search(
             np.frombuffer(array.array("f", query), dtype=np.float32).reshape(1, -1),
             k,
-            **self._search_kwargs(k),
+            *self.case_config.search_args(k),
+            # One thread per query: concurrency comes from the runner's processes.
+            num_threads=1,
         )
-        row = point_ids[0]
-        return self._id_map[row[row != MISSING_ID]].tolist()
+        return self._ids(point_ids[0])
 
     def search_embeddings(
         self,
@@ -399,5 +399,7 @@ class RaBitQLib(VectorDB):
         tenant: str | None = None,
     ) -> list[list[int]]:
         index = self._require_index()
-        point_ids, _ = index.search(np.asarray(queries, dtype=np.float32), k, **self._search_kwargs(k))
-        return [self._id_map[row[row != MISSING_ID]].tolist() for row in point_ids]
+        point_ids, _ = index.search(
+            np.asarray(queries, dtype=np.float32), k, *self.case_config.search_args(k), num_threads=1
+        )
+        return [self._ids(row) for row in point_ids]

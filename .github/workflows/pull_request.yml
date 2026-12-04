@@ -40,12 +40,15 @@ jobs:
         run: |
           make unittest
 
-      # rabitqlib is an optional extra: install its declared minimum version and
+      # rabitqlib is an optional extra: test its declared minimum and the 0.9 API, and
       # fail, rather than skip, if the client tests cannot import it.
       - name: Test the rabitqlib client
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
         env:
           RABITQLIB_REQUIRED: "1"
         run: |
-          pip install -e ".[test,rabitqlib]" "rabitqlib==0.8.3"
-          python -m pytest tests/test_rabitqlib.py tests/test_rabitqlib_ui_config.py -q
+          pip install -e ".[test,rabitqlib]"
+          for version in 0.8.3 0.9.0; do
+            pip install "rabitqlib==$version"
+            python -m pytest tests/test_rabitqlib.py tests/test_rabitqlib_ui_config.py -q
+          done
