@@ -14,6 +14,7 @@ import json
 import os
 import pickle
 import random
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -70,6 +71,11 @@ def make_db(
         drop_old=drop_old,
         dataset_identity=identity,
     )
+
+
+def rewrite_manifest(path: Path, **changes: object) -> None:
+    manifest_file = path / "rabitqlib_hnsw.manifest.json"
+    manifest_file.write_text(json.dumps({**json.loads(manifest_file.read_text()), **changes}))
 
 
 def round_trip(db: RaBitQLib) -> RaBitQLib:
@@ -299,6 +305,40 @@ class TestReuseAndRejection:
         train_file.unlink()
         with pytest.raises(ValueError, match=r"custom training file .*train\.parquet is missing"):
             make_db(path, drop_old=False, identity=identity)
+
+    def test_reuse_rejects_other_rabitqlib_version(self, tmp_path: Path):
+        vectors, ids = dataset()
+        load(make_db(tmp_path), vectors, ids)
+        rewrite_manifest(tmp_path, rabitqlib_version="0.0.1")
+        with pytest.raises(ValueError, match=r"rabitqlib_version: built with 0\.0\.1"):
+            make_db(tmp_path, drop_old=False)
+
+    @pytest.mark.parametrize("content", ["", "{trunc", "[]"])
+    def test_unreadable_manifest_is_rejected(self, tmp_path: Path, content: str):
+        vectors, ids = dataset()
+        load(make_db(tmp_path), vectors, ids)
+        (tmp_path / "rabitqlib_hnsw.manifest.json").write_text(content)
+        with pytest.raises(ValueError, match=r"manifest .* is unreadable\. Rerun with drop_old"):
+            make_db(tmp_path, drop_old=False)
+
+    @pytest.mark.parametrize("name", ["rabitqlib_hnsw.index", "rabitqlib_hnsw.id_map.npy"])
+    def test_reuse_rejects_missing_index_files(self, tmp_path: Path, name: str):
+        vectors, ids = dataset()
+        load(make_db(tmp_path), vectors, ids)
+        (tmp_path / name).unlink()
+        with pytest.raises(ValueError, match=f"{re.escape(name)} missing"):
+            make_db(tmp_path, drop_old=False)
+
+    def test_failed_load_in_worker_raises_at_init(self, tmp_path: Path):
+        # Raising while unpickling would kill the worker before the runner's barrier.
+        vectors, ids = dataset()
+        load(make_db(tmp_path), vectors, ids)
+        db = make_db(tmp_path, drop_old=False)
+        (tmp_path / "rabitqlib_hnsw.index").write_bytes(b"corrupt")
+        worker_db = round_trip(db)
+        assert worker_db._index is None
+        with pytest.raises(Exception), worker_db.init():  # noqa: B017, PT011 - the library's own load error
+            pass
 
     def test_requires_dataset_identity(self, tmp_path: Path):
         for identity in (None, {}):

@@ -192,10 +192,18 @@ class RaBitQLib(VectorDB):
         ``search`` method to a ``ProcessPoolExecutor`` (mp_runner.py), which pickles
         the runner and this client into each worker, and the barrier is inside
         ``search``. Load and optimize processes find no built index and skip this.
+
+        A failed load is left for ``init`` to retry and raise: an error raised while
+        unpickling kills the worker before the barrier, and the runner then waits out
+        its whole concurrency timeout instead of reporting it.
         """
         self.__dict__.update(state)
         if self._built():
-            self._load_index()
+            try:
+                self._load_index()
+            except Exception:
+                log.exception(f"{self.name}: loading the {self.index_type} index failed; init will raise it")
+                self._index = self._id_map = None
 
     def _load_index(self) -> None:
         self._index = self.case_config.load(str(self._file(self.index_file)))
@@ -208,11 +216,19 @@ class RaBitQLib(VectorDB):
             "dim": self.dim,
             "metric_type": self.metric_type,
             "index_param": self.index_param,
+            # Saved indexes are only known to load in the version that wrote them.
+            "rabitqlib_version": rabitqlib.__version__,
         }
 
     def _check_manifest(self) -> None:
         """Refuse to reuse an index built from another dataset or with other parameters, dim or metric."""
-        manifest = json.loads(self._file(self.manifest_file).read_text())
+        try:
+            manifest = json.loads(self._file(self.manifest_file).read_text())
+        except (OSError, ValueError):
+            manifest = None
+        if not isinstance(manifest, dict):
+            msg = f"{self.name}: the {self.index_type} manifest under {self.path} is unreadable. Rerun with drop_old."
+            raise ValueError(msg)  # noqa: TRY004 - same error as every other unusable manifest
         if manifest.get("version") != MANIFEST_VERSION:
             msg = (
                 f"{self.name}: the {self.index_type} manifest under {self.path} has version "
@@ -238,6 +254,10 @@ class RaBitQLib(VectorDB):
                 f"{self.name}: the {self.index_type} index under {self.path} does not match this case "
                 f"({'; '.join(mismatches)}). Rerun with drop_old to rebuild."
             )
+            raise ValueError(msg)
+        missing = [name for name in (self.index_file, self.id_map_file) if not self._file(name).exists()]
+        if missing:
+            msg = f"{self.name}: {', '.join(missing)} missing under {self.path}. Rerun with drop_old to rebuild."
             raise ValueError(msg)
         log.info(f"{self.name}: reusing {self.index_type} index under {self.path} ({manifest.get('count')} vectors)")
 
@@ -335,6 +355,7 @@ class RaBitQLib(VectorDB):
         start = time.perf_counter()
         index, point_ids = self.case_config.build(self.dim, vectors, self.index_param, build_threads)
         build_seconds = time.perf_counter() - start
+        del vectors  # Windows refuses to delete the buffer file while it is memory-mapped.
 
         # Library point IDs index id_map; each maps to the dataset ID of its row.
         id_map = np.empty(n, dtype=np.int64)
@@ -344,7 +365,6 @@ class RaBitQLib(VectorDB):
         index_bytes = self._file(self.index_file).stat().st_size
         manifest = {
             "version": MANIFEST_VERSION,
-            "rabitqlib_version": rabitqlib.__version__,
             "index_type": self.index_type,
             **self._build_identity(),
             "count": n,
