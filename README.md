@@ -99,6 +99,7 @@ All the database client supported
 | volc_mysql               | `pip install vectordb-bench[volc_mysql]`    |
 | adbpg                    | `pip install vectordb-bench[adbpg]`         |
 | databend                 | `pip install vectordb-bench[databend]`      |
+| dragonfly                | `pip install vectordb-bench[dragonfly]`     |
 
 ### Run
 
@@ -1058,6 +1059,42 @@ To list the options for Databend, execute `vectordbbench databend --help`. The f
                                   load, instead of before it
   --recluster                     In optimize, CLUSTER BY the vector column and
                                   RECLUSTER FINAL (k-means block layout)
+```
+
+### Run Dragonfly from command line
+
+Dragonfly serves vector search through the `FT.*` commands, so this client talks to it with redis-py. It builds an HNSW index over hashes under a key prefix. Dragonfly indexes documents as they are written, so there is no separate build step after the load. The client supports unfiltered search, the integer filter (`@metadata:[N +inf]`) and the label filter.
+
+```shell
+docker run -d --name dragonfly -p 6379:6379 docker.dragonflydb.io/dragonflydb/dragonfly
+
+pip install 'vectordb-bench[dragonfly]'
+
+vectordbbench dragonfly \
+  --case-type Performance1536D50K \
+  --host localhost \
+  --port 6379 \
+  --m 16 \
+  --ef-construction 200 \
+  --ef-runtime 100 \
+  --num-concurrency '1,4,8' \
+  --concurrency-duration 30 \
+  --task-label <task_label> \
+  --db-label <db_label>
+```
+
+To list the options for Dragonfly, execute `vectordbbench dragonfly --help`. The following are some Dragonfly-specific command-line options.
+
+```text
+  --host TEXT                     DB host  [required]
+  --port INTEGER                  DB Port  [default: 6379]
+  --password TEXT                 DB password
+  --collection-name TEXT          Search index name and key prefix  [default: vdbbench_dragonfly]
+  --ssl / --no-ssl                Enable TLS  [default: no-ssl]
+  --request-timeout-s FLOAT       Socket timeout in seconds  [default: 600.0]
+  --m INTEGER                     hnsw m
+  --ef-construction INTEGER       hnsw ef-construction
+  --ef-runtime INTEGER            Query-time EF_RUNTIME
 ```
 
 #### Using a configuration file.

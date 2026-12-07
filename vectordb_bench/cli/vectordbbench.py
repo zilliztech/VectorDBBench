@@ -9,6 +9,7 @@ from ..backend.clients.chroma.cli import Chroma
 from ..backend.clients.clickhouse.cli import Clickhouse
 from ..backend.clients.cockroachdb.cli import CockroachDB as CockroachDBCli
 from ..backend.clients.doris.cli import Doris
+from ..backend.clients.dragonfly.cli import Dragonfly
 from ..backend.clients.elastic_cloud.cli import (
     ElasticCloudHNSW,
     ElasticCloudHNSWBBQ,
@@ -79,6 +80,7 @@ cli.add_command(PgVectoRSHNSW)
 cli.add_command(PgVectoRSIVFFlat)
 cli.add_command(Redis)
 cli.add_command(Valkey)
+cli.add_command(Dragonfly)
 cli.add_command(MemoryDB)
 cli.add_command(KiviDB)
 cli.add_command(Weaviate)
