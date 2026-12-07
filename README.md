@@ -1071,17 +1071,25 @@ docker run -d --name dragonfly -p 6379:6379 docker.dragonflydb.io/dragonflydb/dr
 pip install 'vectordb-bench[dragonfly]'
 
 vectordbbench dragonfly \
-  --case-type Performance1536D50K \
   --host localhost \
   --port 6379 \
+  --case-type PerformanceCustomDataset \
+  --custom-case-name <case_name> \
+  --custom-dataset-name <dataset_name> \
+  --custom-dataset-dir <dir_with_dataset_files> \
+  --custom-dataset-size 10000 \
+  --custom-dataset-dim 128 \
+  --custom-dataset-file-count 1 \
   --m 16 \
   --ef-construction 200 \
   --ef-runtime 100 \
-  --num-concurrency '1,4,8' \
-  --concurrency-duration 30 \
-  --task-label <task_label> \
+  --k 100 \
+  --num-concurrency 1,4 \
+  --concurrency-duration 10 \
   --db-label <db_label>
 ```
+
+The example uses a custom dataset and matches the run used to test the client. Other case types have not been run against Dragonfly.
 
 To list the options for Dragonfly, execute `vectordbbench dragonfly --help`. The following are some Dragonfly-specific command-line options.
 
@@ -1090,7 +1098,7 @@ To list the options for Dragonfly, execute `vectordbbench dragonfly --help`. The
   --port INTEGER                  DB Port  [default: 6379]
   --password TEXT                 DB password
   --collection-name TEXT          Search index name and key prefix  [default: vdbbench_dragonfly]
-  --ssl / --no-ssl                Enable TLS  [default: no-ssl]
+  --ssl / --no-ssl                Enable TLS (not tested)  [default: no-ssl]
   --request-timeout-s FLOAT       Socket timeout in seconds  [default: 600.0]
   --m INTEGER                     hnsw m
   --ef-construction INTEGER       hnsw ef-construction
