@@ -78,6 +78,7 @@ class DB(Enum):
     Adbpg = "AnalyticDB for PostgreSQL"
     HouyiDB = "HouyiDB"
     Databend = "Databend"
+    ByteVerity = "ByteVerity"
 
     def supports_case_label(self, label: "CaseLabel") -> bool:
         from ..cases import CaseLabel
@@ -344,6 +345,11 @@ class DB(Enum):
 
             return HouyiDB
 
+        if self == DB.ByteVerity:
+            from .byteverity.byteverity import ByteVerity
+
+            return ByteVerity
+
         msg = f"Unknown DB: {self.name}"
         raise ValueError(msg)
 
@@ -606,6 +612,11 @@ class DB(Enum):
             from .databend.config import DatabendConfig
 
             return DatabendConfig
+
+        if self == DB.ByteVerity:
+            from .byteverity.config import ByteVerityConfig
+
+            return ByteVerityConfig
 
         msg = f"Unknown DB: {self.name}"
         raise ValueError(msg)
@@ -873,6 +884,11 @@ class DB(Enum):
             from .databend.config import DatabendIndexConfig
 
             return DatabendIndexConfig
+
+        if self == DB.ByteVerity:
+            from .byteverity.config import ByteVerityGraphRaBitQ4Config, _byteverity_case_config
+
+            return _byteverity_case_config.get(index_type, ByteVerityGraphRaBitQ4Config)
 
         # DB.Pinecone, DB.Redis
         return EmptyDBCaseConfig
