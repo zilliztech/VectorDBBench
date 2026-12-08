@@ -43,6 +43,7 @@ class DB(Enum):
     LakebaseVector = "LakebaseVector"
     Redis = "Redis"
     Valkey = "Valkey"
+    Dragonfly = "Dragonfly"
     MemoryDB = "MemoryDB"
     KiviDB = "KiviDB"
     Chroma = "Chroma"
@@ -161,6 +162,11 @@ class DB(Enum):
             from .valkey.valkey import Valkey
 
             return Valkey
+
+        if self == DB.Dragonfly:
+            from .dragonfly.dragonfly import Dragonfly
+
+            return Dragonfly
 
         if self == DB.MemoryDB:
             from .memorydb.memorydb import MemoryDB
@@ -424,6 +430,11 @@ class DB(Enum):
             from .valkey.config import ValkeyConfig
 
             return ValkeyConfig
+
+        if self == DB.Dragonfly:
+            from .dragonfly.config import DragonflyConfig
+
+            return DragonflyConfig
 
         if self == DB.MemoryDB:
             from .memorydb.config import MemoryDBConfig
@@ -858,6 +869,11 @@ class DB(Enum):
             from .valkey.config import ValkeyHNSWConfig
 
             return ValkeyHNSWConfig
+
+        if self == DB.Dragonfly:
+            from .dragonfly.config import DragonflyHNSWConfig
+
+            return DragonflyHNSWConfig
 
         if self == DB.KiviDB:
             from .kividb.config import KiviDBHNSWConfig, _kividb_case_config
