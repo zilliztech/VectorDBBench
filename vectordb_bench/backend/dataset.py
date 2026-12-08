@@ -607,7 +607,7 @@ class ParquetDatasetManager(DatasetManager):
             msg = f"Ground truth selector {gt_file!r} resolved to multiple files"
             raise ValueError(msg)
         resolved_gt_file = resolved_gt_files[0] if resolved_gt_files else None
-        needs_scalar_labels = filters.type == FilterOp.StrEqual or with_scalar_labels
+        needs_scalar_labels = filters.type in (FilterOp.StrEqual, FilterOp.NumRange) or with_scalar_labels
 
         # read scalar_labels_file if separated
         if needs_scalar_labels and self.data.with_scalar_labels and self.data.scalar_labels_file_separated:
@@ -629,7 +629,10 @@ class ParquetDatasetManager(DatasetManager):
                 id_field=self.data.gt_id_field,
                 neighbors_field=self.data.gt_neighbors_field,
                 expected_query_ids=query_ids,
-                minimum_width=requested_k,
+                # A fixture case's ground truth is narrower than K only when fewer rows match its filter.
+                minimum_width=(
+                    min(requested_k, filters.matching_rows) if filters.allows_short_groundtruth else requested_k
+                ),
                 expected_width=self.search_files.width,
             )
 
