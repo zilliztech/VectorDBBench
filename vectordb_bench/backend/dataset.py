@@ -607,7 +607,7 @@ class ParquetDatasetManager(DatasetManager):
             msg = f"Ground truth selector {gt_file!r} resolved to multiple files"
             raise ValueError(msg)
         resolved_gt_file = resolved_gt_files[0] if resolved_gt_files else None
-        needs_scalar_labels = filters.type == FilterOp.StrEqual or with_scalar_labels
+        needs_scalar_labels = filters.type in (FilterOp.StrEqual, FilterOp.NumRange) or with_scalar_labels
 
         # read scalar_labels_file if separated
         if needs_scalar_labels and self.data.with_scalar_labels and self.data.scalar_labels_file_separated:

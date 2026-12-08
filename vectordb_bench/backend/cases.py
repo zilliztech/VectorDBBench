@@ -168,14 +168,12 @@ class Case(BaseModel):
 
     @property
     def with_scalar_labels(self) -> bool:
-        # Label and int-range filters both read their column from scalar_labels.
-        return (
-            self.filters.type in (FilterOp.StrEqual, FilterOp.NumRange)
-            or self.payload_profile == PayloadProfile.SCALAR_LABEL
-        )
+        return self.filters.type == FilterOp.StrEqual or self.payload_profile == PayloadProfile.SCALAR_LABEL
 
     def check_scalar_labels(self) -> None:
-        if self.with_scalar_labels and not self.dataset.data.with_scalar_labels:
+        # Int-range filters read their column from scalar_labels too, without inserting the labels.
+        needs_scalar_labels = self.with_scalar_labels or self.filters.type == FilterOp.NumRange
+        if needs_scalar_labels and not self.dataset.data.with_scalar_labels:
             msg = f"Case init failed: no scalar_labels data in current dataset ({self.dataset.data.full_name})"
             raise ValueError(msg)
 
@@ -443,16 +441,21 @@ class CustomFilterConfig(BaseModel):
     high_exclusive: int | None = None
     # Ground-truth file in the dataset directory, without ".parquet" (like CustomDatasetConfig.gt_name).
     gt_name: str
-    matching_rows: int = Field(ge=0)
+    # A filter that matches no rows has nothing to score, so it is rejected.
+    matching_rows: int = Field(gt=0)
 
     @model_validator(mode="after")
     def _check_operands(self):
         if self.type == "label_equal" and self.value is None:
             msg = "a label_equal filter needs a value"
             raise ValueError(msg)
-        if self.type == "int_range" and (self.low is None or self.high_exclusive is None):
-            msg = "an int_range filter needs low and high_exclusive"
-            raise ValueError(msg)
+        if self.type == "int_range":
+            if self.low is None or self.high_exclusive is None:
+                msg = "an int_range filter needs low and high_exclusive"
+                raise ValueError(msg)
+            if self.low >= self.high_exclusive:
+                msg = f"an int_range filter needs low < high_exclusive, got {self.low} and {self.high_exclusive}"
+                raise ValueError(msg)
         return self
 
     @property
@@ -511,6 +514,12 @@ class PerformanceCustomDataset(PerformanceCase):
             msg = "use either filter_config or use_filter/label_percentage, not both"
             raise ValueError(msg)
         filter_config = CustomFilterConfig(**filter_config) if filter_config is not None else None
+        if filter_config is not None and filter_config.matching_rows > dataset_config.size:
+            msg = (
+                f"filter_config matching_rows {filter_config.matching_rows} "
+                f"exceeds the dataset size {dataset_config.size}"
+            )
+            raise ValueError(msg)
         dataset = CustomDataset(
             name=dataset_config.name,
             size=dataset_config.size,

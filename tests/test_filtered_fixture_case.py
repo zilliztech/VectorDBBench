@@ -30,7 +30,7 @@ from vectordb_bench.backend.filtered_dataset import (
 from vectordb_bench.backend.filtered_dataset.case_config import custom_case_config
 from vectordb_bench.backend.runner.concurrent_runner import ConcurrentInsertRunner
 from vectordb_bench.backend.runner.serial_runner import SerialSearchRunner
-from vectordb_bench.cli.cli import get_custom_case_config
+from vectordb_bench.cli.cli import check_custom_case_parameters, get_custom_case_config
 from vectordb_bench.models import CaseConfig, TaskConfig, TaskStage
 
 LABEL_CASE = "00_label_equal_0.01"
@@ -95,7 +95,8 @@ def test_range_case_maps_to_an_int_range_filter(fixture_dir):
     assert isinstance(filters, IntRangeFilter)
     assert (filters.type, filters.int_field) == (FilterOp.NumRange, "int_attr")
     assert (filters.low, filters.high_exclusive) == (condition["low"], condition["high_exclusive"])
-    assert case.with_scalar_labels
+    # The range column is read from scalar_labels, but the labels themselves are not inserted.
+    assert not case.with_scalar_labels
 
 
 def test_unknown_case_and_wrong_version_are_rejected(fixture_dir, tmp_path):
@@ -130,6 +131,34 @@ def test_cli_fixture_options_fill_in_the_custom_dataset_case(fixture_dir):
 
     with pytest.raises(click.UsageError, match="together"):
         get_custom_case_config(cli_parameters(fixture_dir=str(fixture_dir)))
+    with pytest.raises(click.UsageError, match="together"):
+        get_custom_case_config(cli_parameters(fixture_case=RANGE_CASE))
+
+
+def test_cli_fixture_options_need_the_custom_dataset_case_type(fixture_dir):
+    with pytest.raises(click.UsageError, match="need --case-type PerformanceCustomDataset"):
+        get_custom_case_config(
+            cli_parameters(case_type="Performance1536D50K", fixture_dir=str(fixture_dir), fixture_case=RANGE_CASE)
+        )
+
+
+def test_cli_fixture_case_alone_skips_the_custom_dataset_options():
+    """--fixture-case without --fixture-dir reaches the "together" error, not the --custom-dataset-* one."""
+
+    class Ctx:
+        params = {"case_type": "PerformanceCustomDataset", "fixture_case": RANGE_CASE}
+
+    assert check_custom_case_parameters(Ctx(), None, None) is None
+    Ctx.params = {"case_type": "PerformanceCustomDataset"}
+    with pytest.raises(click.BadParameter, match="are required"):
+        check_custom_case_parameters(Ctx(), None, None)
+
+
+def test_cli_reports_bad_fixture_paths_and_case_ids_as_usage_errors(fixture_dir, tmp_path):
+    with pytest.raises(click.UsageError, match="No such file"):
+        get_custom_case_config(cli_parameters(fixture_dir=str(tmp_path / "missing"), fixture_case=RANGE_CASE))
+    with pytest.raises(click.UsageError, match="has no case 'nope'"):
+        get_custom_case_config(cli_parameters(fixture_dir=str(fixture_dir), fixture_case="nope"))
 
 
 def test_an_explicit_filter_works_without_a_fixture_manifest(fixture_dir):
@@ -162,6 +191,19 @@ def test_invalid_explicit_filters_are_rejected(fixture_dir):
         PerformanceCustomDataset(**custom, use_filter=True, label_percentage=0.01)
     del custom["filter_config"]["value"]
     with pytest.raises(ValueError, match="needs a value"):
+        PerformanceCustomDataset(**custom)
+
+    custom = fixture_custom_case(fixture_dir, RANGE_CASE)
+    custom["filter_config"]["high_exclusive"] = custom["filter_config"]["low"]
+    with pytest.raises(ValueError, match="low < high_exclusive"):
+        PerformanceCustomDataset(**custom)
+
+    custom = fixture_custom_case(fixture_dir, RANGE_CASE)
+    custom["filter_config"]["matching_rows"] = 2_001
+    with pytest.raises(ValueError, match="exceeds the dataset size"):
+        PerformanceCustomDataset(**custom)
+    custom["filter_config"]["matching_rows"] = 0
+    with pytest.raises(ValueError, match="greater than 0"):
         PerformanceCustomDataset(**custom)
 
 
@@ -231,27 +273,76 @@ def test_recall_is_scored_against_the_neighbors_the_filter_allows(fixture_dir):
     assert recall == pytest.approx(np.mean([(len(row) // 2) / len(row) for row in truth]), abs=1e-4)
 
 
-def test_insert_batches_carry_the_range_column(fixture_dir):
-    case = fixture_case(fixture_dir, RANGE_CASE)
-    case.dataset.prepare(filters=case.filters, with_scalar_labels=True)
+def first_insert_batch(case):
+    case.dataset.prepare(filters=case.filters, with_scalar_labels=case.with_scalar_labels)
     runner = ConcurrentInsertRunner(
-        RecordingDB([]), case.dataset, normalize=False, filters=case.filters, with_scalar_labels=True
+        RecordingDB([]), case.dataset, normalize=False, filters=case.filters, with_scalar_labels=case.with_scalar_labels
     )
     runner._iter_lock = threading.Lock()
     runner._deadline = None
     runner._dataset_iter = case.dataset.iter_batches(runner.batch_size)
+    return runner, runner._next_vector_batch()
 
-    batch = runner._next_vector_batch()
+
+def test_insert_batches_carry_the_range_column(fixture_dir):
+    case = fixture_case(fixture_dir, RANGE_CASE)
+    # A range case inserts only its int column, not the labels (so Milvus adds no label field or index).
+    assert not case.with_scalar_labels
+    runner, batch = first_insert_batch(case)
     written = pq.read_table(fixture_dir / "scalar_labels.parquet").column("int_attr").to_pylist()
     assert batch["int_data"]["int_attr"] == [written[i] for i in batch["metadata"]]
-    assert batch["labels_data"] is not None
+    assert batch["labels_data"] is None
 
     label_case = fixture_case(fixture_dir, LABEL_CASE)
+    assert label_case.with_scalar_labels
     label_case.dataset.prepare(filters=label_case.filters, with_scalar_labels=True)
+    runner.with_scalar_labels = True
     runner.filters = label_case.filters
     runner.dataset = label_case.dataset
     runner._dataset_iter = label_case.dataset.iter_batches(runner.batch_size)
     assert "int_data" not in runner._next_vector_batch()
+
+
+def test_a_range_dataset_without_a_labels_column_inserts(fixture_dir, tmp_path):
+    """A custom dataset with only id and the range column in scalar_labels.parquet."""
+    for name in ("train.parquet", "test.parquet", "neighbors.parquet"):
+        shutil.copy(fixture_dir / name, tmp_path / name)
+    entry = manifest_case(fixture_dir, RANGE_CASE)
+    shutil.copy(fixture_dir / entry["groundtruth_file"], tmp_path / entry["groundtruth_file"])
+    pq.write_table(
+        pq.read_table(fixture_dir / "scalar_labels.parquet").select(["id", "int_attr"]),
+        tmp_path / "scalar_labels.parquet",
+    )
+
+    case = PerformanceCustomDataset(
+        name="range only",
+        description="",
+        load_timeout=3600,
+        optimize_timeout=3600,
+        dataset_config={"name": "mine", "dir": str(tmp_path), "size": 2_000, "dim": 8, "metric_type": "L2"},
+        filter_config={
+            "type": "int_range",
+            "field": "int_attr",
+            "low": entry["condition"]["low"],
+            "high_exclusive": entry["condition"]["high_exclusive"],
+            "gt_name": entry["groundtruth_file"].removesuffix(".parquet"),
+            "matching_rows": entry["matching_rows"],
+        },
+    )
+    _, batch = first_insert_batch(case)
+    assert batch["labels_data"] is None
+    assert len(batch["int_data"]["int_attr"]) == len(batch["metadata"])
+
+
+def test_milvus_rejects_a_range_field_that_clashes_with_its_own_fields():
+    for field in ("id", "pk", "vector", "label"):
+        with pytest.raises(ValueError, match="clashes with a Milvus field"):
+            Milvus(
+                dim=8,
+                db_config={"uri": "http://127.0.0.1:1"},
+                db_case_config=FLATConfig(),
+                range_filter_field=field,
+            )
 
 
 def test_milvus_builds_the_range_expression():
@@ -283,13 +374,25 @@ def _task(db, db_config, db_case_config, fixture_dir, case_id):
     )
 
 
+@contextmanager
+def captured_warnings(caplog):
+    # The vectordb_bench logger does not propagate to the root logger that caplog listens on.
+    logger = logging.getLogger("vectordb_bench")
+    logger.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.WARNING, logger="vectordb_bench"):
+            yield
+    finally:
+        logger.removeHandler(caplog.handler)
+
+
 def test_assembler_skips_explicit_filters_a_client_cannot_run(fixture_dir, caplog):
     tasks = [
         _task(DB.Milvus, MilvusConfig(uri="http://localhost:19530"), FLATConfig(), fixture_dir, RANGE_CASE),
         _task(DB.Test, TestConfig(), TestIndexConfig(), fixture_dir, LABEL_CASE),
         _task(DB.Test, TestConfig(), TestIndexConfig(), fixture_dir, RANGE_CASE),
     ]
-    with caplog.at_level(logging.WARNING):
+    with captured_warnings(caplog):
         runner = Assembler.assemble_all("run-id", "task-label", tasks, DatasetSource.S3)
 
     kept = [(r.config.db, r.ca.filter_metadata["case_id"]) for r in runner.case_runners]
@@ -298,6 +401,12 @@ def test_assembler_skips_explicit_filters_a_client_cannot_run(fixture_dir, caplo
     assert len(skipped) == 2
     assert any("Label filters" in msg for msg in skipped)
     assert any("NumRange filters" in msg and "int_attr >=" in msg for msg in skipped)
+
+
+def test_assembler_fails_when_every_case_is_skipped(fixture_dir):
+    tasks = [_task(DB.Test, TestConfig(), TestIndexConfig(), fixture_dir, RANGE_CASE)]
+    with pytest.raises(FilterNotSupportedError):
+        Assembler.assemble_all("run-id", "task-label", tasks, DatasetSource.S3)
 
 
 def test_assembler_still_fails_ordinary_unsupported_cases():

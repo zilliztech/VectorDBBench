@@ -191,11 +191,12 @@ def parse_task_stages(
 
 
 def check_custom_case_parameters(ctx: any, param: any, value: any):  # noqa: ARG001
-    # --fixture-dir is eager, so it is already parsed here; a fixture supplies the dataset settings.
+    # The fixture options are eager, so they are already parsed here; a fixture supplies the dataset settings.
     if (
         ctx.params.get("case_type") == "PerformanceCustomDataset"
         and value is None
         and not ctx.params.get("fixture_dir")
+        and not ctx.params.get("fixture_case")
     ):
         raise click.BadParameter(
             """ Custom case parameters
@@ -218,23 +219,27 @@ def _get_performance_case_config(parameters: dict) -> dict:
 
 
 def _get_fixture_case_config(parameters: dict) -> dict:
+    if parameters["case_type"] != "PerformanceCustomDataset":
+        msg = "--fixture-dir and --fixture-case need --case-type PerformanceCustomDataset"
+        raise click.UsageError(msg)
     if not parameters.get("fixture_dir") or not parameters.get("fixture_case"):
         msg = "--fixture-dir and --fixture-case must be given together"
         raise click.UsageError(msg)
-    return fixture_custom_case_config(
-        parameters["fixture_dir"],
-        parameters["fixture_case"],
-        load_timeout=parameters["custom_case_load_timeout"],
-        optimize_timeout=parameters["custom_case_optimize_timeout"],
-    )
+    try:
+        return fixture_custom_case_config(
+            parameters["fixture_dir"],
+            parameters["fixture_case"],
+            load_timeout=parameters["custom_case_load_timeout"],
+            optimize_timeout=parameters["custom_case_optimize_timeout"],
+        )
+    except (FileNotFoundError, ValueError) as e:
+        raise click.UsageError(str(e)) from e
 
 
 def get_custom_case_config(parameters: dict) -> dict:  # noqa: PLR0912
     if parameters["case_type"] == "Performance":
         return _get_performance_case_config(parameters)
-    if parameters["case_type"] == "PerformanceCustomDataset" and (
-        parameters.get("fixture_dir") or parameters.get("fixture_case")
-    ):
+    if parameters.get("fixture_dir") or parameters.get("fixture_case"):
         return _get_fixture_case_config(parameters)
     custom_case_config = {}
     dataset_with_size_type = parameters["dataset_with_size_type"] or DEFAULT_DATASET_WITH_SIZE_TYPE
@@ -740,6 +745,7 @@ class CommonTypedDict(TypedDict):
             "--fixture-case",
             type=str,
             default=None,
+            is_eager=True,
             help="PerformanceCustomDataset with --fixture-dir: case_id from the fixture's manifest.json, "
             "e.g. 00_label_equal_0.01",
         ),

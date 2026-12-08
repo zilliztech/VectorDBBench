@@ -107,6 +107,7 @@ class Milvus(VectorDB):
             self._multitenant_partition_key_field = "labels"
             if self.with_scalar_labels:
                 self._scalar_payload_label_field = "scalar_label"
+        self._check_range_filter_field()
 
         self._use_bf16 = getattr(self.case_config, "vector_data_type", None) == VectorDataType.BFLOAT16
 
@@ -238,6 +239,21 @@ class Milvus(VectorDB):
         client.close()
         msg = f"{self.name} collection {self.collection_name} {problem}. Drop and recreate the collection."
         raise ValueError(msg)
+
+    def _check_range_filter_field(self) -> None:
+        if not self._range_filter_field or self._is_fts:
+            return
+        reserved = {
+            self._primary_field,
+            self._scalar_id_field,
+            self._vector_field,
+            self._scalar_label_field,
+            self._scalar_payload_label_field,
+            self._multitenant_partition_key_field,
+        }
+        if self._range_filter_field in reserved:
+            msg = f"range filter field {self._range_filter_field!r} clashes with a Milvus field ({sorted(reserved)})"
+            raise ValueError(msg)
 
     def _build_index_params(self):
         index_params = MilvusClient.prepare_index_params()

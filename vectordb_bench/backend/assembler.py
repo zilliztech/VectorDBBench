@@ -71,6 +71,7 @@ class Assembler:
             db2runner[db].append(r)
 
         # check
+        skipped: list[tuple[DB, CaseRunner]] = []
         for db, runners in db2runner.items():
             db_instance = db.init_cls
             for runner in list(runners):
@@ -85,6 +86,7 @@ class Assembler:
                         f"({filter_config.expr}) are not supported by this client"
                     )
                     runners.remove(runner)
+                    skipped.append((db, runner))
                     continue
                 raise FilterNotSupportedError(db.value, runner.ca.filters.type)
 
@@ -99,6 +101,10 @@ class Assembler:
         for v in db2runner.values():
             all_runners.extend(v)
         all_runners.extend(fts_runners)
+        if skipped and not all_runners:
+            # Every case was skipped; fail instead of reporting an empty run as a success.
+            db, runner = skipped[0]
+            raise FilterNotSupportedError(db.value, runner.ca.filters.type)
 
         return TaskRunner(
             run_id=run_id,
