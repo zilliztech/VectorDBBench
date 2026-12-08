@@ -1,5 +1,5 @@
 from abc import abstractmethod
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from pydantic import BaseModel, SecretStr
 
@@ -13,6 +13,7 @@ class ClickhouseConfigDict(TypedDict):
     port: int
     database: str
     secure: bool
+    ca_cert: NotRequired[str]
 
 
 class ClickhouseConfig(DBConfig):
@@ -22,10 +23,11 @@ class ClickhouseConfig(DBConfig):
     port: int = 8123
     db_name: str = "default"
     secure: bool = False
+    ca_cert: str | None = None
 
     def to_dict(self) -> ClickhouseConfigDict:
         pwd_str = self.password.get_secret_value()
-        return {
+        config = {
             "host": self.host,
             "port": self.port,
             "database": self.db_name,
@@ -33,6 +35,9 @@ class ClickhouseConfig(DBConfig):
             "password": pwd_str,
             "secure": self.secure,
         }
+        if self.ca_cert:
+            config["ca_cert"] = self.ca_cert
+        return config
 
 
 class ClickhouseIndexConfig(BaseModel, DBCaseConfig):
