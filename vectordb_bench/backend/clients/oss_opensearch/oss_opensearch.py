@@ -242,6 +242,8 @@ class OSSOpenSearch(VectorDB):
 
     def _handle_index_initialization(self, client: OpenSearch, drop_old: bool) -> None:
         """Check, drop, create index, and perform post-creation setup."""
+        if not self._is_fts:
+            self._get_cached_cluster_version(client)
         if drop_old:
             log.info(f"OSS_OpenSearch client drop old index: {self.index_name}")
             is_existed = client.indices.exists(index=self.index_name)
@@ -364,7 +366,7 @@ class OSSOpenSearch(VectorDB):
             self._create_fts_index(client)
             return
 
-        cluster_version = self._get_cluster_version(client)
+        cluster_version = self._get_cached_cluster_version(client)
 
         if self.case_config.on_disk and cluster_version < Version("2.17"):
             error_msg = f"Disk-based vector search requires OpenSearch 2.17+, but cluster is running {cluster_version}"
@@ -401,7 +403,7 @@ class OSSOpenSearch(VectorDB):
         }
         settings["index"]["knn.algo_param.ef_search"] = ef_search_value
 
-        version_specific_settings = self._get_version_specific_settings(self._get_cluster_version(client))
+        version_specific_settings = self._get_version_specific_settings(cluster_version)
         if version_specific_settings:
             log.info(f"Applying version-dependent settings: {version_specific_settings}")
             settings["index"].update(version_specific_settings)

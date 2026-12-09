@@ -1,5 +1,6 @@
 # ruff: noqa: E402
 
+import pickle
 import sys
 import types
 
@@ -523,3 +524,44 @@ def test_oss_opensearch_approximate_threshold_matches_force_merge(
         assert "knn.advanced.approximate_threshold" not in settings
     else:
         assert settings["knn.advanced.approximate_threshold"] == expected
+
+
+@pytest.mark.parametrize("drop_old", [True, False])
+def test_oss_opensearch_caches_cluster_version_before_search(monkeypatch: pytest.MonkeyPatch, drop_old: bool):
+    info_calls = 0
+
+    def fake_info():
+        nonlocal info_calls
+        info_calls += 1
+        return {"version": {"number": "2.16.0"}}
+
+    fake_client = types.SimpleNamespace(
+        info=fake_info,
+        indices=types.SimpleNamespace(
+            exists=lambda **_: True,
+            delete=lambda **_: {"acknowledged": True},
+            create=lambda **_: {"acknowledged": True},
+            get_settings=lambda **_: {"idx": {"settings": {"index": {"knn.algo_param": {"ef_search": "150"}}}}},
+            put_settings=lambda **_: {"acknowledged": True},
+        ),
+        cluster=types.SimpleNamespace(put_settings=lambda **_: {"acknowledged": True}),
+        transport=types.SimpleNamespace(perform_request=lambda *_args: {"acknowledged": True}),
+        search=lambda **_: {"took": 1, "_shards": {}, "hits": {"total": 1, "hits": [{"_id": "42"}]}},
+    )
+    monkeypatch.setattr(
+        "vectordb_bench.backend.clients.oss_opensearch.oss_opensearch.OpenSearch", lambda **_: fake_client
+    )
+
+    db = OSSOpenSearch(
+        dim=2,
+        db_config={"host": "localhost", "port": 9200, "index_name": "idx"},
+        db_case_config=OSSOpenSearchIndexConfig(metric_type_name="l2", efSearch=150),
+        drop_old=drop_old,
+    )
+    assert info_calls == 1
+    assert db._cluster_version == Version("2.16.0")
+
+    worker_db = pickle.loads(pickle.dumps(db))  # noqa: S301
+    worker_db.client = fake_client
+    assert worker_db.search_embedding([0.1, 0.2], k=5) == [42]
+    assert info_calls == 1
