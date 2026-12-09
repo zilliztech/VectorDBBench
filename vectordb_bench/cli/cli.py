@@ -22,6 +22,7 @@ from ..backend.cases import FTS_FILTER_RATES, PerformanceCase, type2case
 from ..backend.clients import DB
 from ..backend.clients.api import IndexType, MetricType
 from ..backend.dataset import REGISTERED_DATASETS, DatasetWithSizeType, FtsDatasetWithSizeType
+from ..backend.filtered_dataset.case_config import custom_case_config as fixture_custom_case_config
 from ..backend.payload import PayloadProfile
 from ..interface import benchmark_runner
 from ..models import (
@@ -190,7 +191,13 @@ def parse_task_stages(
 
 
 def check_custom_case_parameters(ctx: any, param: any, value: any):  # noqa: ARG001
-    if ctx.params.get("case_type") == "PerformanceCustomDataset" and value is None:
+    # The fixture options are eager, so they are already parsed here; a fixture supplies the dataset settings.
+    if (
+        ctx.params.get("case_type") == "PerformanceCustomDataset"
+        and value is None
+        and not ctx.params.get("fixture_dir")
+        and not ctx.params.get("fixture_case")
+    ):
         raise click.BadParameter(
             """ Custom case parameters
 --custom-case-name
@@ -211,9 +218,29 @@ def _get_performance_case_config(parameters: dict) -> dict:
     return {"dataset_name": dataset_name}
 
 
-def get_custom_case_config(parameters: dict) -> dict:
+def _get_fixture_case_config(parameters: dict) -> dict:
+    if parameters["case_type"] != "PerformanceCustomDataset":
+        msg = "--fixture-dir and --fixture-case need --case-type PerformanceCustomDataset"
+        raise click.UsageError(msg)
+    if not parameters.get("fixture_dir") or not parameters.get("fixture_case"):
+        msg = "--fixture-dir and --fixture-case must be given together"
+        raise click.UsageError(msg)
+    try:
+        return fixture_custom_case_config(
+            parameters["fixture_dir"],
+            parameters["fixture_case"],
+            load_timeout=parameters["custom_case_load_timeout"],
+            optimize_timeout=parameters["custom_case_optimize_timeout"],
+        )
+    except (FileNotFoundError, ValueError) as e:
+        raise click.UsageError(str(e)) from e
+
+
+def get_custom_case_config(parameters: dict) -> dict:  # noqa: PLR0912
     if parameters["case_type"] == "Performance":
         return _get_performance_case_config(parameters)
+    if parameters.get("fixture_dir") or parameters.get("fixture_case"):
+        return _get_fixture_case_config(parameters)
     custom_case_config = {}
     dataset_with_size_type = parameters["dataset_with_size_type"] or DEFAULT_DATASET_WITH_SIZE_TYPE
     if parameters["case_type"] == "PerformanceCustomDataset":
@@ -699,6 +726,28 @@ class CommonTypedDict(TypedDict):
             help="Filter rate for LabelFilterPerformanceCase",
             default=0.01,
             show_default=True,
+        ),
+    ]
+    fixture_dir: Annotated[
+        str | None,
+        click.option(
+            "--fixture-dir",
+            type=str,
+            default=None,
+            is_eager=True,
+            help="PerformanceCustomDataset: run a case of the fixture in this directory (written by "
+            "`python -m vectordb_bench.backend.filtered_dataset`) instead of the --custom-dataset-* settings",
+        ),
+    ]
+    fixture_case: Annotated[
+        str | None,
+        click.option(
+            "--fixture-case",
+            type=str,
+            default=None,
+            is_eager=True,
+            help="PerformanceCustomDataset with --fixture-dir: case_id from the fixture's manifest.json, "
+            "e.g. 00_label_equal_0.01",
         ),
     ]
     payload_profile: Annotated[

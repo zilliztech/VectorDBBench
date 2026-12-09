@@ -25,7 +25,7 @@ class ClickhouseTypedDict(TypedDict):
             "--ssl/--no-ssl",
             is_flag=True,
             show_default=True,
-            default=True,
+            default=False,
             help="Enable or disable SSL for Clickhouse",
         ),
     ]
@@ -55,8 +55,8 @@ def Clickhouse(**parameters: Unpack[ClickhouseHNSWTypedDict]):
             password=SecretStr(parameters["password"]) if parameters["password"] else None,
             host=parameters["host"],
             port=parameters["port"],
-            ssl=parameters["ssl"],
-            ssl_ca_certs=parameters["ssl_ca_certs"],
+            secure=parameters["ssl"],
+            ca_cert=parameters["ssl_ca_certs"],
         ),
         db_case_config=ClickhouseHNSWConfig(
             M=parameters["m"],

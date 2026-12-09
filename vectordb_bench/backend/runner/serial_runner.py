@@ -217,7 +217,7 @@ class SerialSearchRunner:
         if len(test_data) != len(ground_truth):
             msg = f"Search query count {len(test_data)} does not match ground truth row count {len(ground_truth)}"
             raise ValueError(msg)
-        if self._use_fts_metrics:
+        if self._use_fts_metrics or self.filters.allows_short_groundtruth:
             return
 
         source_width = getattr(ground_truth, "width", None)
@@ -244,6 +244,11 @@ class SerialSearchRunner:
             "recall_min": round(float(min(recalls)), 4),
             **{f"recall_p{p}": round(float(np.percentile(recalls, p)), 4) for p in (1, 5, 10)},
         }
+
+    def _scored_k(self, gt: list) -> int:
+        # Score against what the filter allows: a filter with 5 matching rows has at most 5 true
+        # neighbors, so K=100 would cap a perfect answer at 0.05.
+        return min(self.k, len(gt)) if self.filters.allows_short_groundtruth else self.k
 
     def search(self, args: tuple[list, object]) -> tuple:
         log.info(f"{mp.current_process().name:14} start search the entire test_data to get recall and latency")
@@ -282,7 +287,7 @@ class SerialSearchRunner:
                         ndcgs.append(calc_ndcg_fts(self.k, gt, results))
                         mrrs.append(calc_mrr_fts(self.k, gt, results))
                     else:
-                        recall, ndcg, recall_at = calc_vector_metrics(self.k, gt, results)
+                        recall, ndcg, recall_at = calc_vector_metrics(self._scored_k(gt), gt, results)
                         recalls.append(recall)
                         ndcgs.append(ndcg)
                         for cutoff, value in recall_at.items():
