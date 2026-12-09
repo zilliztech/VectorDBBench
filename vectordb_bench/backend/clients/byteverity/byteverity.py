@@ -216,6 +216,9 @@ class ByteVerity(VectorDB):
         **kwargs,
     ) -> None:
         self.dim = int(dim)
+        if self.dim <= 0:
+            msg = f"dim must be > 0, got {self.dim}"
+            raise ValueError(msg)
         self.collection_name = collection_name
         self.with_scalar_labels = bool(with_scalar_labels)
         self.drop_old = bool(drop_old)
@@ -229,11 +232,17 @@ class ByteVerity(VectorDB):
 
         self.index_prefix = str(cfg.get("index_prefix") or f"/tmp/{collection_name}")
         self.metric = str(idx_params.get("metric_type", "COSINE")).upper()
+        if self.metric not in BV_METRIC_MAP:
+            msg = f"Unsupported metric_type for ByteVerity: {self.metric!r} (supported: COSINE, L2, IP)"
+            raise ValueError(msg)
         self.mode = str(srch_params.get("mode", idx_params.get("mode", "graph_rabitq4"))).lower()
+        if self.mode not in BV_MODE_MAP:
+            msg = f"Unsupported mode for ByteVerity: {self.mode!r}"
+            raise ValueError(msg)
         self.nlist = int(idx_params.get("nlist", 0))
         self.nprobe = int(srch_params.get("nprobe", 64))
         self.ef_search = int(srch_params.get("ef_search", self.nprobe))
-        self.rerank_k = int(srch_params.get("rerank_k", 64))
+        self.rerank_k = int(srch_params.get("rerank_k", 128))
         self.graph_m = int(idx_params.get("graph_m", 0))
         self.graph_ef_c = int(idx_params.get("graph_ef_c", 96))
         self.rerank_mode = int(srch_params.get("rerank_mode", 0))
@@ -241,7 +250,7 @@ class ByteVerity(VectorDB):
         self.num_threads = int(cfg.get("num_threads", 0))
         lf = idx_params.get("load_flags")
         bf = idx_params.get("build_flags")
-        self.load_flags = int(lf) if lf is not None else BV_LOAD_FLAGS.get(self.mode, 15)
+        self.load_flags = int(lf) if lf is not None else BV_LOAD_FLAGS[self.mode]
         self.build_flags = int(bf) if bf is not None else self.load_flags
         self._lib_path = str(
             cfg.get("lib_path") or os.environ.get("BV_VECTORDB_LIB", "/opt/byteverity/lib/libbv_vectordb.so")
@@ -279,6 +288,47 @@ class ByteVerity(VectorDB):
         self._prepared_filter: dict | None = None
         self._last_stats: dict | None = None
 
+    def _validate_loaded_metadata(
+        self,
+        *,
+        loaded_dim: int | None,
+        loaded_metric: str | int | None,
+        loaded_flags: int | None,
+        source: str,
+    ) -> None:
+        if loaded_dim is not None and int(loaded_dim) != self.dim:
+            msg = f"{source} has dim={loaded_dim}, expected dim={self.dim}"
+            raise RuntimeError(msg)
+        if loaded_metric is not None:
+            expected_id = BV_METRIC_MAP[self.metric]
+            actual_id = (
+                int(loaded_metric)
+                if isinstance(loaded_metric, int)
+                else BV_METRIC_MAP.get(str(loaded_metric).upper(), -1)
+            )
+            if actual_id != expected_id:
+                msg = f"{source} has metric={loaded_metric!r}, expected {self.metric!r}"
+                raise RuntimeError(msg)
+        required_flag = BV_LOAD_FLAGS[self.mode]
+        if loaded_flags is not None and (int(loaded_flags) & required_flag) != required_flag:
+            msg = (
+                f"{source} has loaded_flags={loaded_flags}, missing required mode flag "
+                f"{required_flag} for mode={self.mode!r}"
+            )
+            raise RuntimeError(msg)
+
+    def _validate_server_stats(self, conn: _ServerConn) -> None:
+        stats, _ = conn.rpc({"cmd": "stats"})
+        if not stats.get("ok"):
+            msg = f"bv-vectordb-server stats failed on existing index: {stats}"
+            raise RuntimeError(msg)
+        self._validate_loaded_metadata(
+            loaded_dim=stats.get("dim"),
+            loaded_metric=stats.get("metric"),
+            loaded_flags=stats.get("loaded_flags"),
+            source="Existing bv-vectordb-server index",
+        )
+
     def _init_server_collection(self, *, drop_old: bool) -> None:
         init_conn = _ServerConn(unix_socket=self._unix_socket, host=self._host, port=self._port)
         try:
@@ -287,6 +337,7 @@ class ByteVerity(VectorDB):
                 return
             health, _ = init_conn.rpc({"cmd": "health"})
             if health.get("ready"):
+                self._validate_server_stats(init_conn)
                 return
             if Path(self.index_prefix + ".tier1.bvdb").exists():
                 resp, _ = init_conn.rpc(
@@ -295,6 +346,7 @@ class ByteVerity(VectorDB):
                 if not resp.get("ok"):
                     msg = f"bv-vectordb-server open failed: {resp}"
                     raise RuntimeError(msg)
+                self._validate_server_stats(init_conn)
             else:
                 self._server_create(init_conn, drop_old=0)
         finally:
@@ -424,7 +476,23 @@ class ByteVerity(VectorDB):
             opened_here = False
             if self._idx is None and Path(self.index_prefix + ".tier1.bvdb").exists():
                 self._idx = self._lib.bv_vdb_open(self.index_prefix.encode("utf-8"), self.load_flags)
+                if not self._idx:
+                    msg = f"bv_vdb_open failed for index_prefix={self.index_prefix!r}"
+                    raise RuntimeError(msg)
                 opened_here = True
+                st = _BvStats()
+                self._lib.bv_vdb_get_stats(self._idx, ctypes.byref(st))
+                try:
+                    self._validate_loaded_metadata(
+                        loaded_dim=int(st.dim),
+                        loaded_metric=int(st.metric),
+                        loaded_flags=int(st.loaded_flags),
+                        source=f"Existing index {self.index_prefix!r}",
+                    )
+                except Exception:
+                    self._lib.bv_vdb_close(self._idx)
+                    self._idx = None
+                    raise
             try:
                 yield
             finally:
@@ -473,7 +541,11 @@ class ByteVerity(VectorDB):
         if arr.shape[0] != len(metadata):
             msg = f"Mismatch between embeddings ({arr.shape[0]}) and metadata ({len(metadata)})"
             raise ValueError(msg)
-        ids_arr = np.ascontiguousarray(metadata, dtype=np.int32)
+        ids_i64 = np.asarray(metadata, dtype=np.int64)
+        if ids_i64.size > 0 and (int(ids_i64.min()) < _INT32_MIN or int(ids_i64.max()) > _INT32_MAX):
+            msg = f"ByteVerity VectorDB requires int32 vector IDs in [{_INT32_MIN}, {_INT32_MAX}]"
+            raise ValueError(msg)
+        ids_arr = np.ascontiguousarray(ids_i64, dtype=np.int32)
         if labels_data is not None:
             if len(labels_data) != len(metadata):
                 msg = f"Mismatch between labels_data ({len(labels_data)}) and metadata ({len(metadata)})"
@@ -497,6 +569,9 @@ class ByteVerity(VectorDB):
         try:
             arr, ids_arr, lbl_arr = self._prepare_insert_arrays(embeddings, metadata, labels_data)
             if self._use_server:
+                if self._conn is None:
+                    msg = "Server connection is not initialized; call inside `with client.init():`"
+                    return 0, RuntimeError(msg)
                 payload = arr.tobytes() + ids_arr.tobytes() + lbl_arr.tobytes()
                 resp, _ = self._conn.rpc(
                     {"cmd": "insert", "count": int(arr.shape[0]), "has_ids": 1, "has_labels": 1},
@@ -517,6 +592,9 @@ class ByteVerity(VectorDB):
 
     def optimize(self, data_size: int | None = None) -> None:
         if self._use_server:
+            if self._conn is None:
+                msg = "Server connection is not initialized; call inside `with client.init():`"
+                raise RuntimeError(msg)
             resp, _ = self._conn.rpc(
                 {
                     "cmd": "build",
@@ -555,7 +633,7 @@ class ByteVerity(VectorDB):
             all_vecs.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
             all_vecs.shape[0],
             self.dim,
-            BV_METRIC_MAP.get(self.metric, 1),
+            BV_METRIC_MAP[self.metric],
             lbl_ptr,
             ctypes.byref(bp),
             self.index_prefix.encode("utf-8"),
@@ -587,7 +665,24 @@ class ByteVerity(VectorDB):
         msg = f"Unsupported filter specification: {filters}"
         raise ValueError(msg)
 
+    def _validate_search_k(self, k: int) -> int:
+        kk = int(k)
+        if kk <= 0:
+            msg = f"k must be > 0, got {kk}"
+            raise ValueError(msg)
+        mode_id = BV_MODE_MAP[self.mode]
+        if mode_id == 3 and self.ef_search > 0 and kk > self.ef_search:
+            msg = f"k={kk} exceeds ef_search={self.ef_search}; ef_search must be at least k."
+            raise ValueError(msg)
+        if mode_id != 0 and self.rerank_k > 0 and kk > self.rerank_k:
+            msg = f"k={kk} exceeds rerank_k={self.rerank_k}; rerank_k must be 0 (disabled) or at least k."
+            raise ValueError(msg)
+        return kk
+
     def _server_search(self, data: bytes, nq: int, k: int, fspec: dict | None) -> list[list[int]]:
+        if self._conn is None:
+            msg = "Server connection is not initialized; call inside `with client.init():`"
+            raise RuntimeError(msg)
         if fspec is not None:
             req = {
                 "cmd": "filtered_search",
@@ -610,9 +705,20 @@ class ByteVerity(VectorDB):
                 raise RuntimeError(msg)
             self._last_stats = resp
             total = nq * k
+            expected_bytes = total * 8 + nq * 4
+            if len(b) < expected_bytes:
+                msg = f"server filtered_search truncated payload: got {len(b)} bytes, expected >= {expected_bytes}"
+                raise RuntimeError(msg)
             ids = np.frombuffer(b[: total * 4], dtype=np.int32).reshape(nq, k)
-            cnts = np.frombuffer(b[total * 8 : total * 8 + nq * 4], dtype=np.uint32)
-            return [[int(x) for x in ids[qi, : int(cnts[qi])]] for qi in range(nq)]
+            cnts = np.frombuffer(b[total * 8 : expected_bytes], dtype=np.uint32)
+            out: list[list[int]] = []
+            for qi in range(nq):
+                cnt = int(cnts[qi])
+                if cnt > k:
+                    msg = f"server filtered_search returned count={cnt} > k={k}"
+                    raise RuntimeError(msg)
+                out.append([int(x) for x in ids[qi, :cnt]])
+            return out
 
         resp, b = self._conn.rpc(
             {
@@ -633,7 +739,11 @@ class ByteVerity(VectorDB):
             msg = f"server search failed: {resp}"
             raise RuntimeError(msg)
         self._last_stats = resp
-        ids = np.frombuffer(b[: nq * k * 4], dtype=np.int32).reshape(nq, k)
+        expected_bytes = nq * k * 4
+        if len(b) < expected_bytes:
+            msg = f"server search truncated payload: got {len(b)} bytes, expected >= {expected_bytes}"
+            raise RuntimeError(msg)
+        ids = np.frombuffer(b[:expected_bytes], dtype=np.int32).reshape(nq, k)
         return ids.tolist()
 
     def search_embedding(
@@ -649,13 +759,20 @@ class ByteVerity(VectorDB):
         if payload_profile != PayloadProfile.IDS_ONLY:
             msg = f"{self.name} does not support payload_profile={payload_profile}"
             raise NotImplementedError(msg)
+        kk = self._validate_search_k(k)
         q = np.ascontiguousarray(query, dtype=np.float32)
+        if q.ndim != 1 or q.shape[0] != self.dim:
+            msg = f"Expected query shape ({self.dim},), got {q.shape}"
+            raise ValueError(msg)
         fspec = self._parse_filter(filters) if filters else self._prepared_filter
         if self._use_server:
-            return self._server_search(q.tobytes(), 1, int(k), fspec)[0]
+            return self._server_search(q.tobytes(), 1, kk, fspec)[0]
+        if self._idx is None:
+            msg = "ByteVerity index is not open; build via optimize() or open an existing index via init()."
+            raise RuntimeError(msg)
 
         sp = _BvSearchParams(
-            BV_MODE_MAP.get(self.mode, 3),
+            BV_MODE_MAP[self.mode],
             self.nprobe,
             self.rerank_k,
             self.enable_p3,
@@ -663,15 +780,15 @@ class ByteVerity(VectorDB):
             self.ef_search,
             self.rerank_mode,
         )
-        hits = (_BvHit * int(k))()
+        hits = (_BvHit * kk)()
         st = _BvQStats()
-        cnt_val = int(k)
+        cnt_val = kk
         if fspec is not None:
             oc = ctypes.c_uint32(0)
             rc = self._lib.bv_vdb_search_filtered_label(
                 self._idx,
                 q.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-                int(k),
+                kk,
                 int(fspec["label_lo"]),
                 int(fspec["label_hi"]),
                 ctypes.byref(sp),
@@ -684,7 +801,7 @@ class ByteVerity(VectorDB):
             rc = self._lib.bv_vdb_search(
                 self._idx,
                 q.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-                int(k),
+                kk,
                 ctypes.byref(sp),
                 hits,
                 ctypes.byref(st),
@@ -707,18 +824,23 @@ class ByteVerity(VectorDB):
         if payload_profile != PayloadProfile.IDS_ONLY:
             msg = f"{self.name} does not support payload_profile={payload_profile}"
             raise NotImplementedError(msg)
+        kk = self._validate_search_k(k)
         q_arr = np.ascontiguousarray(queries, dtype=np.float32)
         if q_arr.ndim != 2 or q_arr.shape[1] != self.dim:
             msg = f"Expected queries shape (nq, {self.dim}), got {q_arr.shape}"
             raise ValueError(msg)
         nq = int(q_arr.shape[0])
-        kk = int(k)
+        if nq == 0:
+            return []
         fspec = self._prepared_filter
         if self._use_server:
             return self._server_search(q_arr.tobytes(), nq, kk, fspec)
+        if self._idx is None:
+            msg = "ByteVerity index is not open; build via optimize() or open an existing index via init()."
+            raise RuntimeError(msg)
 
         sp = _BvSearchParams(
-            BV_MODE_MAP.get(self.mode, 3),
+            BV_MODE_MAP[self.mode],
             self.nprobe,
             self.rerank_k,
             self.enable_p3,

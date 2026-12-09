@@ -47,8 +47,8 @@ class ByteVerityIndexConfig(BaseModel, DBCaseConfig):
     mode: str = "graph_rabitq4"
     nlist: int = 0
     nprobe: int = 64
-    ef_search: int = 64
-    rerank_k: int = 64
+    ef_search: int = 128
+    rerank_k: int = 128
     graph_m: int = 0
     graph_ef_c: int = 96
     rerank_mode: int = 0
@@ -66,12 +66,22 @@ class ByteVerityIndexConfig(BaseModel, DBCaseConfig):
             return "L2"
         if mt_up in ("IP", "DP", "DOT"):
             return "IP"
-        return "COSINE"
+        if mt_up in ("COSINE", "ANGULAR", "NORMALIZED"):
+            return "COSINE"
+        msg = f"Unsupported metric_type for ByteVerity: {mt_str!r} (supported: COSINE, L2, IP)"
+        raise ValueError(msg)
 
     def index_param(self) -> dict:
         idx_str = self.index.value if isinstance(self.index, Enum) else str(self.index)
         mode_l = self.mode.lower()
-        lf = int(self.load_flags) if self.load_flags is not None else BV_LOAD_FLAGS.get(mode_l, 15)
+        if mode_l not in BV_LOAD_FLAGS:
+            msg = f"Unsupported ByteVerity mode: {self.mode!r}"
+            raise ValueError(msg)
+        for field_name in ("nlist", "graph_m", "graph_ef_c", "nprobe", "ef_search", "rerank_k"):
+            if int(getattr(self, field_name)) < 0:
+                msg = f"{field_name} must be >= 0, got {getattr(self, field_name)}"
+                raise ValueError(msg)
+        lf = int(self.load_flags) if self.load_flags is not None else BV_LOAD_FLAGS[mode_l]
         bf = int(self.build_flags) if self.build_flags is not None else lf
         return {
             "index_type": idx_str,
@@ -85,8 +95,12 @@ class ByteVerityIndexConfig(BaseModel, DBCaseConfig):
         }
 
     def search_param(self) -> dict:
+        mode_l = self.mode.lower()
+        if mode_l not in BV_LOAD_FLAGS:
+            msg = f"Unsupported ByteVerity mode: {self.mode!r}"
+            raise ValueError(msg)
         return {
-            "mode": self.mode.lower(),
+            "mode": mode_l,
             "nprobe": int(self.nprobe),
             "ef_search": int(self.ef_search),
             "rerank_k": int(self.rerank_k),
@@ -100,9 +114,9 @@ class ByteVerityGraphRaBitQ4Config(ByteVerityIndexConfig):
 
     index: IndexType = IndexType.HNSW
     mode: str = "graph_rabitq4"
-    ef_search: int = 64
+    ef_search: int = 128
     nprobe: int = 64
-    rerank_k: int = 64
+    rerank_k: int = 128
     graph_m: int = 0
     graph_ef_c: int = 96
 

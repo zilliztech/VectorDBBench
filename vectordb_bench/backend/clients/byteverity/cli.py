@@ -50,24 +50,33 @@ class ByteVerityTypedDict(CommonTypedDict):
         ),
     ]
     ef_search: Annotated[
-        int,
-        click.option("--ef-search", type=int, default=64, help="Graph-RaBitQ4 ef_search"),
+        int | None,
+        click.option("--ef-search", type=int, default=None, help="Graph-RaBitQ4 ef_search (defaults by mode)"),
     ]
     nprobe: Annotated[
-        int,
-        click.option("--nprobe", type=int, default=64, help="IVF nprobe"),
+        int | None,
+        click.option("--nprobe", type=int, default=None, help="IVF nprobe (defaults by mode)"),
     ]
     rerank_k: Annotated[
-        int,
-        click.option("--rerank-k", type=int, default=64, help="Tier-2 FP32 rerank candidate count"),
+        int | None,
+        click.option(
+            "--rerank-k",
+            type=int,
+            default=None,
+            help="Tier-2 FP32 rerank candidate count (0 disables rerank; defaults by mode)",
+        ),
     ]
     graph_m: Annotated[
-        int,
-        click.option("--graph-m", type=int, default=0, help="Graph out-degree M (0 = auto)"),
+        int | None,
+        click.option("--graph-m", type=int, default=None, help="Graph out-degree M (0 = auto)"),
     ]
     graph_ef_c: Annotated[
+        int | None,
+        click.option("--graph-ef-c", type=int, default=None, help="Graph construction ef_c"),
+    ]
+    num_threads: Annotated[
         int,
-        click.option("--graph-ef-c", type=int, default=96, help="Graph construction ef_c"),
+        click.option("--num-threads", type=int, default=0, help="Worker thread count (0 = auto)"),
     ]
 
 
@@ -79,17 +88,18 @@ def ByteVerity(**parameters: Unpack[ByteVerityTypedDict]) -> None:
     if mode == "exact":
         case_config = ByteVerityExactConfig()
     elif mode == "rabitq4":
-        case_config = ByteVerityRaBitQ4Config(nprobe=parameters["nprobe"], rerank_k=parameters["rerank_k"])
+        overrides = {k: parameters[k] for k in ("nprobe", "rerank_k") if parameters[k] is not None}
+        case_config = ByteVerityRaBitQ4Config(**overrides)
     elif mode == "rabitq1":
-        case_config = ByteVerityRaBitQ1Config(nprobe=parameters["nprobe"], rerank_k=parameters["rerank_k"])
+        overrides = {k: parameters[k] for k in ("nprobe", "rerank_k") if parameters[k] is not None}
+        case_config = ByteVerityRaBitQ1Config(**overrides)
     else:
-        case_config = ByteVerityGraphRaBitQ4Config(
-            ef_search=parameters["ef_search"],
-            nprobe=parameters["nprobe"],
-            rerank_k=parameters["rerank_k"],
-            graph_m=parameters["graph_m"],
-            graph_ef_c=parameters["graph_ef_c"],
-        )
+        overrides = {
+            k: parameters[k]
+            for k in ("ef_search", "nprobe", "rerank_k", "graph_m", "graph_ef_c")
+            if parameters[k] is not None
+        }
+        case_config = ByteVerityGraphRaBitQ4Config(**overrides)
 
     run(
         db=DB.ByteVerity,
@@ -99,6 +109,7 @@ def ByteVerity(**parameters: Unpack[ByteVerityTypedDict]) -> None:
             port=parameters["port"],
             unix_socket=parameters["unix_socket"],
             index_prefix=parameters["index_prefix"],
+            num_threads=parameters["num_threads"],
             lib_path=parameters["lib_path"],
         ),
         db_case_config=case_config,
