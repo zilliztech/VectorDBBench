@@ -1,4 +1,21 @@
+import sys
+import types
 from unittest.mock import MagicMock, patch
+
+try:
+    import redis  # noqa: F401
+except ImportError:
+    _redis = types.ModuleType("redis")
+    _redis_exceptions = types.ModuleType("redis.exceptions")
+
+    class _ResponseError(Exception):
+        pass
+
+    _redis_exceptions.ResponseError = _ResponseError
+    _redis.exceptions = _redis_exceptions
+    _redis.Redis = MagicMock
+    sys.modules["redis"] = _redis
+    sys.modules["redis.exceptions"] = _redis_exceptions
 
 import numpy as np
 import pytest
@@ -151,6 +168,20 @@ def test_prepare_filter():
     assert client.filter_query == "@label:{label_10p}"
     client.prepare_filter(non_filter)
     assert client.filter_query == "*"
+
+
+@pytest.mark.parametrize(
+    ("percentage", "expected"),
+    [
+        (0.001, "@label:{label_0\\.1p}"),
+        (0.002, "@label:{label_0\\.2p}"),
+        (0.005, "@label:{label_0\\.5p}"),
+    ],
+)
+def test_label_filter_escapes_sub_one_percent_labels(percentage, expected):
+    client = make_client(MagicMock(), with_scalar_labels=True)
+    client.prepare_filter(LabelFilter(label_percentage=percentage))
+    assert client.filter_query == expected
 
 
 def test_cli_passes_config():

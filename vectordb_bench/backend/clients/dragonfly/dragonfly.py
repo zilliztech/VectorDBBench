@@ -1,4 +1,5 @@
 import logging
+import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
@@ -12,6 +13,15 @@ from ..api import VectorDB
 from .config import DragonflyHNSWConfig
 
 log = logging.getLogger(__name__)
+
+# TAG values accept only letters, digits and `_` unescaped; escape everything else.
+_TAG_ESCAPE = re.compile(r"([^A-Za-z0-9_])")
+
+
+def escape_tag_value(value: str) -> str:
+    return _TAG_ESCAPE.sub(r"\\\1", value)
+
+
 _DROP_CHUNK_SIZE = 10_000
 _INSERT_CHUNK_SIZE = 1_000
 
@@ -189,7 +199,7 @@ class Dragonfly(VectorDB):
         elif filters.type == FilterOp.NumGE:
             self.filter_query = f"@metadata:[{filters.int_value} +inf]"
         elif filters.type == FilterOp.StrEqual:
-            label = filters.label_value.replace("\\", "\\\\").replace(" ", "\\ ")
+            label = escape_tag_value(filters.label_value)
             self.filter_query = f"@label:{{{label}}}"
         else:
             msg = f"Unsupported filter for Dragonfly: {filters}"
