@@ -14,6 +14,7 @@ class OSSOpenSearchConfig(DBConfig, BaseModel):
     _extra_empty_skip: ClassVar[frozenset[str]] = frozenset({"user", "password", "host"})
 
     index_name: str = "vdb_bench_index"
+    id_col_name: str = "_id"
     host: str = ""
     port: int = 80
     user: str | None = None
@@ -28,6 +29,7 @@ class OSSOpenSearchConfig(DBConfig, BaseModel):
         )
         return {
             "index_name": self.index_name,
+            "id_col_name": self.id_col_name,
             "hosts": [{"host": self.host, "port": self.port}],
             "http_auth": http_auth,
             "use_ssl": use_ssl,
