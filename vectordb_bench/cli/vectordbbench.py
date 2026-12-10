@@ -68,6 +68,7 @@ from ..backend.clients.weaviate_cloud.cli import Weaviate
 from ..backend.clients.zilliz_cloud.cli import ZillizAutoIndex
 from ..backend.clients.zvec.cli import Zvec
 from ..backend.clients.databend.cli import Databend
+from ..backend.clients.matrixdb.cli import MatrixDB
 from .batch_cli import BatchCli
 from .cli import cli
 
@@ -141,6 +142,7 @@ cli.add_command(SeekDBHNSW)
 cli.add_command(VolcMySQLHNSW)
 cli.add_command(HouyiDB)
 cli.add_command(Databend)
+cli.add_command(MatrixDB)
 
 
 if __name__ == "__main__":
