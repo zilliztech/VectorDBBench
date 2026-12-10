@@ -32,6 +32,7 @@ class DB(Enum):
     ElasticCloud = "ElasticCloud"
     QdrantCloud = "QdrantCloud"
     QdrantLocal = "QdrantLocal"
+    YellowPhoenixOne = "YellowPhoenixOne"
     WeaviateCloud = "WeaviateCloud"
     PgVector = "PgVector"
     PolarDBPG = "PolarDBPG"
@@ -121,6 +122,11 @@ class DB(Enum):
             from .weaviate_cloud.weaviate_cloud import WeaviateCloud
 
             return WeaviateCloud
+
+        if self == DB.YellowPhoenixOne:
+            from .yellowphoenixone.yellowphoenixone import YellowPhoenixOne
+
+            return YellowPhoenixOne
 
         if self == DB.PgVector:
             from .pgvector.pgvector import PgVector
@@ -385,6 +391,11 @@ class DB(Enum):
 
             return WeaviateConfig
 
+        if self == DB.YellowPhoenixOne:
+            from .yellowphoenixone.config import YellowPhoenixOneConfig
+
+            return YellowPhoenixOneConfig
+
         if self == DB.PgVector:
             from .pgvector.config import PgVectorConfig
 
@@ -646,6 +657,11 @@ class DB(Enum):
             from .qdrant_local.config import QdrantLocalIndexConfig
 
             return QdrantLocalIndexConfig
+
+        if self == DB.YellowPhoenixOne:
+            from .yellowphoenixone.config import YellowPhoenixOneIndexConfig
+
+            return YellowPhoenixOneIndexConfig
 
         if self == DB.WeaviateCloud:
             from .weaviate_cloud.config import WeaviateIndexConfig
