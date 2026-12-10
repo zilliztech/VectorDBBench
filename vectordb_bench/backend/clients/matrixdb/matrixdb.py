@@ -7,6 +7,7 @@ import logging
 import re
 import ssl
 import struct
+import zlib
 from contextlib import contextmanager, suppress
 from urllib.parse import urlparse
 
@@ -32,6 +33,12 @@ def _sanitize_table_name(name: str) -> str:
     return cleaned[:64]
 
 
+def _encode_label(label: str) -> int:
+    """Deterministically hash a string label into a non-zero u32 code."""
+    code = zlib.crc32(str(label).encode("utf-8")) & 0xFFFFFFFF
+    return code if code != 0 else 1
+
+
 def build_load_chunk_envelope(
     embeddings: np.ndarray,
     ids: np.ndarray,
@@ -39,7 +46,7 @@ def build_load_chunk_envelope(
     dim: int,
     dtype_wire: str,
     cosine: bool,
-    row_offset: int,
+    row_offset: int | None = None,
     label_codes: np.ndarray | None = None,
     total_rows: int | None = None,
 ) -> bytes:
@@ -87,11 +94,13 @@ def build_load_chunk_envelope(
         "rows": int(n),
         "columns": columns,
         "append": True,
-        "row_offset": int(row_offset),
     }
+    if row_offset is not None:
+        header["row_offset"] = int(row_offset)
     if total_rows is not None:
         header["total_rows"] = int(total_rows)
-        header["finalize"] = bool(row_offset + n >= total_rows)
+        if row_offset is not None:
+            header["finalize"] = bool(row_offset + n >= total_rows)
 
     header_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
     return struct.pack("<I", len(header_bytes)) + header_bytes + b"".join(raw_parts)
@@ -105,6 +114,7 @@ def build_search_batch_raw_envelope(
     cosine: bool,
     nprobe: int,
     filters: list[dict[str, object]],
+    return_id_col: str | None = "id",
 ) -> bytes:
     """Pack one MatrixDB `/tables/{name}/search_batch_raw` binary request."""
     arr = np.ascontiguousarray(queries, dtype="<f4")
@@ -120,6 +130,8 @@ def build_search_batch_raw_envelope(
         "quant": quant,
         "cosine": bool(cosine),
     }
+    if return_id_col:
+        header["return_id_col"] = return_id_col
     if nprobe > 0:
         header["nprobe"] = int(nprobe)
     if filters:
@@ -175,12 +187,6 @@ class MatrixDB(VectorDB):
         self._nprobe: int = int(search_params["nprobe"])
         self._total_rows: int | None = index_params["total_rows"]
 
-        self._row_offset = 0
-        self._ivf_nlist = 0
-        self._id_chunks: list[np.ndarray] = []
-        self._row_to_id: np.ndarray | None = None
-        self._id_is_identity = False
-        self._label_to_code: dict[str, int] = {}
         self._filters: list[dict[str, object]] = []
         self._conn: http.client.HTTPConnection | None = None
         self._initialized = False
@@ -191,6 +197,11 @@ class MatrixDB(VectorDB):
                 if not health.get("ok"):
                     msg = f"MatrixDB /health check failed: {health!r}"
                     raise RuntimeError(msg)
+                try:
+                    self._request_json("POST", f"/tables/{self.table_name}/drop")
+                except RuntimeError as exc:
+                    if not str(exc).startswith("HTTP 404 "):
+                        raise
             log.info(
                 "MatrixDB initialized table=%s dim=%d quant=%s index=%s cosine=%s",
                 self.table_name,
@@ -291,15 +302,7 @@ class MatrixDB(VectorDB):
             return None
         if labels_data is None:
             return np.zeros(n, dtype="<u4")
-        codes = np.empty(n, dtype="<u4")
-        for i, lbl in enumerate(labels_data):
-            key = str(lbl)
-            code = self._label_to_code.get(key)
-            if code is None:
-                code = len(self._label_to_code) + 1
-                self._label_to_code[key] = code
-            codes[i] = code
-        return codes
+        return np.fromiter((_encode_label(lbl) for lbl in labels_data), dtype="<u4", count=n)
 
     def insert_embeddings(
         self,
@@ -325,7 +328,7 @@ class MatrixDB(VectorDB):
                 dim=self.dim,
                 dtype_wire=self._dtype_wire,
                 cosine=self._cosine,
-                row_offset=self._row_offset,
+                row_offset=None,
                 label_codes=label_codes,
                 total_rows=self._total_rows,
             )
@@ -342,43 +345,22 @@ class MatrixDB(VectorDB):
             log.warning("MatrixDB insert_embeddings failed on table %s: %s", self.table_name, exc)
             return 0, exc
         else:
-            self._id_chunks.append(id_arr)
-            self._row_offset += n
             return n, None
-
-    def _finalize_id_map(self) -> int:
-        if self._id_chunks:
-            merged = np.concatenate(self._id_chunks) if len(self._id_chunks) > 1 else self._id_chunks[0]
-            self._row_to_id = np.ascontiguousarray(merged, dtype="<i8")
-            self._id_chunks.clear()
-        if self._row_to_id is None:
-            return 0
-        total = int(self._row_to_id.shape[0])
-        if (
-            total > 0
-            and self._row_to_id[0] == 0
-            and self._row_to_id[-1] == total - 1
-            and np.array_equal(self._row_to_id, np.arange(total, dtype="<i8"))
-        ):
-            self._id_is_identity = True
-            self._row_to_id = None
-            return total
-        self._id_is_identity = False
-        return total
 
     def optimize(self, data_size: int | None = None) -> None:
         assert self._initialized, "Call optimize inside `with db.init():`"
-        total = self._finalize_id_map() or int(data_size or self._row_offset)
-        if total <= 0 or self._index != IndexType.GPU_IVF_FLAT or self._nprobe <= 0:
-            self._ivf_nlist = 0
+        if self._index != IndexType.GPU_IVF_FLAT or self._nprobe <= 0:
             return
+        total = int(data_size or self._total_rows or 0)
         default_nlist = 4096 if total >= 5_000_000 else 1024
-        nlist = min(int(self._nlist_cfg or default_nlist), total)
+        nlist = int(self._nlist_cfg or default_nlist)
+        if total > 0:
+            nlist = min(nlist, total)
+        nlist = max(1, nlist)
         res = self._request_json("POST", f"/tables/{self.table_name}/build_ivf", {"nlist": nlist})
         if not res.get("ok"):
             msg = f"MatrixDB build_ivf failed on table {self.table_name}: {res!r}"
             raise RuntimeError(msg)
-        self._ivf_nlist = int(res.get("nlist", nlist))
 
     def prepare_filter(self, filters: Filter) -> None:
         if filters.type == FilterOp.NonFilter:
@@ -388,34 +370,16 @@ class MatrixDB(VectorDB):
             self._filters = [{"col": "id", "op": "gte", "value": int(filters.int_value)}]
             return
         if filters.type == FilterOp.StrEqual:
-            code = self._label_to_code.get(str(filters.label_value), 0)
+            code = _encode_label(str(filters.label_value))
             self._filters = [{"col": "label", "op": "eq", "value": int(code)}]
             return
         msg = f"MatrixDB does not support filter type {filters.type}"
         raise ValueError(msg)
 
     def _effective_nprobe(self) -> int:
-        if self._index == IndexType.GPU_BRUTE_FORCE or self._ivf_nlist <= 0 or self._nprobe <= 0:
+        if self._index != IndexType.GPU_IVF_FLAT or self._nprobe <= 0:
             return 0
-        return min(self._nprobe, self._ivf_nlist)
-
-    def _map_row_ids(self, raw_ids: list[int] | np.ndarray, limit: int | None = None) -> list[int]:
-        out: list[int] = []
-        id_map = self._row_to_id
-        map_len = 0 if id_map is None else int(id_map.shape[0])
-        for i, raw in enumerate(raw_ids):
-            if limit is not None and i >= limit:
-                break
-            rid = int(raw)
-            if rid == _SENTINEL_ID:
-                continue
-            if self._id_is_identity or id_map is None:
-                out.append(rid)
-            elif 0 <= rid < map_len:
-                out.append(int(id_map[rid]))
-            else:
-                out.append(rid)
-        return out
+        return self._nprobe
 
     def search_embedding(
         self,
@@ -438,6 +402,7 @@ class MatrixDB(VectorDB):
             "k": int(k),
             "quant": self._quant,
             "cosine": self._cosine,
+            "return_id_col": "id",
         }
         np_eff = self._effective_nprobe()
         if np_eff > 0:
@@ -449,7 +414,7 @@ class MatrixDB(VectorDB):
         if not res.get("ok"):
             msg = f"MatrixDB vector_search failed: {res!r}"
             raise RuntimeError(msg)
-        return self._map_row_ids(res.get("ids", []))
+        return [int(x) for x in res.get("ids", []) if int(x) != _SENTINEL_ID and int(x) >= 0]
 
     def _search_batch_slice(self, queries_arr: np.ndarray, k: int) -> list[list[int]]:
         batch_size = int(queries_arr.shape[0])
@@ -461,6 +426,7 @@ class MatrixDB(VectorDB):
             cosine=self._cosine,
             nprobe=np_eff,
             filters=self._filters,
+            return_id_col="id",
         )
         raw = self._request_raw(
             "POST",
@@ -481,16 +447,19 @@ class MatrixDB(VectorDB):
             raise RuntimeError(msg)
 
         off = 4 + rjlen
-        need = batch_size * k * 4
-        if len(raw) < off + need * 2:
-            msg = f"MatrixDB search_batch_raw truncated payload: have={len(raw)} need>={off + need * 2}"
+        id_bytes = int(meta.get("id_bytes", 4))
+        id_dtype = "<i8" if id_bytes == 8 else "<u4"
+        sentinel = -1 if id_bytes == 8 else _SENTINEL_ID
+        need = batch_size * k * (id_bytes + 4)
+        if len(raw) < off + need:
+            msg = f"MatrixDB search_batch_raw truncated payload: have={len(raw)} need>={off + need}"
             raise RuntimeError(msg)
-        ids_2d = np.frombuffer(raw, dtype="<u4", count=batch_size * k, offset=off).reshape(batch_size, k)
+        ids_2d = np.frombuffer(raw, dtype=id_dtype, count=batch_size * k, offset=off).reshape(batch_size, k)
         counts = meta.get("counts")
         results: list[list[int]] = []
         for qi in range(batch_size):
             lim = int(counts[qi]) if isinstance(counts, list) and qi < len(counts) else k
-            results.append(self._map_row_ids(ids_2d[qi], limit=lim))
+            results.append([int(x) for x in ids_2d[qi][:lim] if int(x) != sentinel])
         return results
 
     def search_embeddings(

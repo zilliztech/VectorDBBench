@@ -1,6 +1,8 @@
+import copy
 import json
 import struct
 import threading
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -11,6 +13,7 @@ from vectordb_bench.backend.clients.api import IndexType, MetricType
 from vectordb_bench.backend.clients.matrixdb.config import MatrixDBConfig, MatrixDBIndexConfig
 from vectordb_bench.backend.clients.matrixdb.matrixdb import (
     MatrixDB,
+    _encode_label,
     build_load_chunk_envelope,
     build_search_batch_raw_envelope,
 )
@@ -25,11 +28,37 @@ def _unpack_envelope(body: bytes) -> tuple[dict, bytes]:
 
 class _MockState:
     def __init__(self) -> None:
+        self.drops: list[str] = []
         self.chunks: list[tuple[dict, bytes]] = []
+        self.row_ids: list[int] = []
         self.ivf_calls: list[tuple[str, dict]] = []
         self.single_searches: list[tuple[str, dict]] = []
         self.batch_searches: list[tuple[str, dict, np.ndarray]] = []
         self.auth_headers: list[str | None] = []
+
+
+def _build_search_batch_resp(state: _MockState, hdr: dict, raw: bytes) -> bytes:
+    batch, dim, k = int(hdr["batch"]), int(hdr["dim"]), int(hdr["k"])
+    _ = np.frombuffer(raw, dtype="<f4").reshape(batch, dim)
+    use_i64 = hdr.get("return_id_col") == "id" and bool(state.row_ids)
+    resp_obj: dict[str, object] = {
+        "ok": True,
+        "B": batch,
+        "k": k,
+        "cold_borrows": 0,
+        "counts": [min(k, 2) for _ in range(batch)],
+    }
+    if use_i64:
+        resp_obj["id_bytes"] = 8
+        ids_out = np.full((batch, k), -1, dtype="<i8")
+        ids_out[:, 0], ids_out[:, 1] = state.row_ids[2], state.row_ids[0]
+    else:
+        ids_out = np.full((batch, k), 0xFFFFFFFF, dtype="<u4")
+        ids_out[:, 0], ids_out[:, 1] = 2, 0
+    resp_hdr = json.dumps(resp_obj).encode("utf-8")
+    scores_out = np.zeros((batch, k), dtype="<f4")
+    scores_out[:, 0], scores_out[:, 1] = 0.99, 0.88
+    return struct.pack("<I", len(resp_hdr)) + resp_hdr + ids_out.tobytes() + scores_out.tobytes()
 
 
 def _make_handler(state: _MockState):
@@ -45,6 +74,35 @@ def _make_handler(state: _MockState):
             self.end_headers()
             self.wfile.write(raw)
 
+        def _send_bytes(self, code: int, payload: bytes) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _handle_load_chunk(self, body: bytes) -> None:
+            hdr, raw = _unpack_envelope(body)
+            state.chunks.append((hdr, raw))
+            for col in hdr["columns"]:
+                if col["name"] == "id":
+                    id_arr = np.frombuffer(raw[col["offset"] : col["offset"] + col["bytes"]], dtype="<i8")
+                    state.row_ids.extend(id_arr.tolist())
+            self._send_json(200, {"ok": True, "rows": len(state.row_ids) or hdr["rows"], "cold_borrows": 0})
+
+        def _handle_vector_search(self, table: str, body: bytes) -> None:
+            req = json.loads(body.decode("utf-8"))
+            state.single_searches.append((table, req))
+            k = int(req["k"])
+            raw_rows = list(range(k - 1, -1, -1))
+            ids = (
+                [state.row_ids[r] for r in raw_rows if r < len(state.row_ids)]
+                if req.get("return_id_col") == "id" and state.row_ids
+                else raw_rows
+            )
+            scores = [1.0 - 0.01 * i for i in range(len(ids))]
+            self._send_json(200, {"ok": True, "ids": ids, "scores": scores})
+
         def do_GET(self) -> None:
             state.auth_headers.append(self.headers.get("Authorization"))
             if self.path == "/health":
@@ -54,59 +112,31 @@ def _make_handler(state: _MockState):
 
         def do_POST(self) -> None:
             state.auth_headers.append(self.headers.get("Authorization"))
-            length = int(self.headers.get("Content-Length", "0"))
-            body = self.rfile.read(length)
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             parts = self.path.strip("/").split("/")
             if len(parts) != 3 or parts[0] != "tables":
                 self._send_json(404, {"ok": False, "error": "bad path"})
                 return
             _, table, action = parts
-            if action == "load_chunk":
-                hdr, raw = _unpack_envelope(body)
-                state.chunks.append((hdr, raw))
-                self._send_json(200, {"ok": True, "rows": hdr["rows"], "cold_borrows": 0})
-                return
-            if action == "build_ivf":
+            if action == "drop":
+                state.drops.append(table)
+                state.row_ids.clear()
+                self._send_json(200, {"ok": True, "dropped": True})
+            elif action == "load_chunk":
+                self._handle_load_chunk(body)
+            elif action == "build_ivf":
                 req = json.loads(body.decode("utf-8"))
                 state.ivf_calls.append((table, req))
                 self._send_json(200, {"ok": True, "nlist": req["nlist"]})
-                return
-            if action == "vector_search":
-                req = json.loads(body.decode("utf-8"))
-                state.single_searches.append((table, req))
-                k = int(req["k"])
-                ids = list(range(k - 1, -1, -1))
-                scores = [1.0 - 0.01 * i for i in range(k)]
-                self._send_json(200, {"ok": True, "ids": ids, "scores": scores})
-                return
-            if action == "search_batch_raw":
+            elif action == "vector_search":
+                self._handle_vector_search(table, body)
+            elif action == "search_batch_raw":
                 hdr, raw = _unpack_envelope(body)
-                batch = int(hdr["batch"])
-                dim = int(hdr["dim"])
-                k = int(hdr["k"])
-                queries = np.frombuffer(raw, dtype="<f4").reshape(batch, dim)
-                state.batch_searches.append((table, hdr, queries))
-                resp_hdr = json.dumps({
-                    "ok": True,
-                    "B": batch,
-                    "k": k,
-                    "cold_borrows": 0,
-                    "counts": [min(k, 2) for _ in range(batch)],
-                }).encode("utf-8")
-                ids_out = np.full((batch, k), 0xFFFFFFFF, dtype="<u4")
-                scores_out = np.zeros((batch, k), dtype="<f4")
-                ids_out[:, 0] = 2
-                ids_out[:, 1] = 0
-                scores_out[:, 0] = 0.99
-                scores_out[:, 1] = 0.88
-                payload = struct.pack("<I", len(resp_hdr)) + resp_hdr + ids_out.tobytes() + scores_out.tobytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-                return
-            self._send_json(404, {"ok": False, "error": "unknown action"})
+                batch, dim = int(hdr["batch"]), int(hdr["dim"])
+                state.batch_searches.append((table, hdr, np.frombuffer(raw, dtype="<f4").reshape(batch, dim)))
+                self._send_bytes(200, _build_search_batch_resp(state, hdr, raw))
+            else:
+                self._send_json(404, {"ok": False, "error": "unknown action"})
 
     return Handler
 
@@ -172,7 +202,19 @@ def test_binary_envelopes() -> None:
     bhdr, braw = _unpack_envelope(batch_env)
     assert bhdr["batch"] == 2
     assert bhdr["nprobe"] == 16
+    assert bhdr["return_id_col"] == "id"
     assert len(braw) == 2 * 2 * 4
+
+    auto_env = build_load_chunk_envelope(
+        np.array([[1.0, 2.0]], dtype=np.float32),
+        np.array([42], dtype=np.int64),
+        dim=2,
+        dtype_wire="FP16",
+        cosine=True,
+    )
+    ahdr, _ = _unpack_envelope(auto_env)
+    assert "row_offset" not in ahdr
+    assert ahdr["append"] is True
 
 
 def test_end_to_end_mock_server_with_shuffled_ids_and_filters() -> None:
@@ -229,7 +271,9 @@ def test_end_to_end_mock_server_with_shuffled_ids_and_filters() -> None:
 
             client.prepare_filter(LabelFilter(label_percentage=0.01))
             client.search_embedding([1.0, 0.0, 0.0, 0.0], k=2)
-            assert state.single_searches[-1][1]["filters"] == [{"col": "label", "op": "eq", "value": 1}]
+            assert state.single_searches[-1][1]["filters"] == [
+                {"col": "label", "op": "eq", "value": _encode_label("label_1p")},
+            ]
 
             client.prepare_filter(non_filter)
             batch_res = client.search_embeddings([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]], k=4)
@@ -240,11 +284,63 @@ def test_end_to_end_mock_server_with_shuffled_ids_and_filters() -> None:
         with cloned.init():
             assert cloned.search_embedding([0.0, 1.0, 0.0, 0.0], k=2) == [100, 500]
 
+        assert state.drops == ["test_table"]
         assert len(state.chunks) == 2
-        assert state.chunks[0][0]["finalize"] is False
-        assert state.chunks[1][0]["finalize"] is True
+        assert "row_offset" not in state.chunks[0][0]
+        assert "row_offset" not in state.chunks[1][0]
         assert state.ivf_calls == [("test_table", {"nlist": 4})]
         assert all(h == "Bearer secret-token" for h in state.auth_headers)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_stateless_cross_process_client() -> None:
+    state = _MockState()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(state))
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = srv.server_address[1]
+        db_cfg = MatrixDBConfig(uri=f"http://127.0.0.1:{port}", api_key="secret-token").to_dict()
+        case_cfg = MatrixDBIndexConfig(
+            metric_type=MetricType.COSINE,
+            index=IndexType.GPU_IVF_FLAT,
+            quant="fp16",
+            nlist=128,
+            nprobe=16,
+            total_rows=4,
+        )
+        loader = MatrixDB(
+            dim=4,
+            db_config=db_cfg,
+            db_case_config=case_cfg,
+            collection_name="proc_table",
+            drop_old=True,
+            with_scalar_labels=True,
+        )
+        with loader.init():
+            loader.insert_embeddings(
+                [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+                [500, 100, 900],
+                labels_data=["label_1p", "other", "label_1p"],
+            )
+
+        worker_opt = MatrixDB.__new__(MatrixDB)
+        worker_opt.__dict__.update(copy.deepcopy(loader.__getstate__()))
+        with worker_opt.init():
+            worker_opt.optimize(data_size=3)
+
+        worker_search = MatrixDB.__new__(MatrixDB)
+        worker_search.__dict__.update(copy.deepcopy(loader.__getstate__()))
+        with worker_search.init():
+            assert worker_search.search_embedding([1.0, 0.0, 0.0, 0.0], k=3) == [900, 100, 500]
+            assert state.single_searches[-1][1]["nprobe"] == 16
+            worker_search.prepare_filter(LabelFilter(label_percentage=0.01))
+            assert worker_search.search_embeddings([[1.0, 0.0, 0.0, 0.0]], k=2) == [[900, 500]]
+            expected_code = zlib.crc32(b"label_1p") & 0xFFFFFFFF
+            assert state.batch_searches[-1][1]["filters"] == [{"col": "label", "op": "eq", "value": expected_code}]
+        assert state.ivf_calls == [("proc_table", {"nlist": 3})]
     finally:
         srv.shutdown()
         srv.server_close()
