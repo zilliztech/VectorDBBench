@@ -199,6 +199,11 @@ class CaseConfigParamType(Enum):
     graph_cache_timeout = "graph_cache_timeout"
     iterative_scan = "iterative_scan"
 
+    # PolarDB-X parameters
+    hnsw_cache_size = "hnsw_cache_size"
+    wait_timeout = "wait_timeout"
+    preload = "preload"
+
     # Lindorm parameters
     efSearch = "efSearch"
     pq_m = "pq_m"
