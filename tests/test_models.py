@@ -183,6 +183,7 @@ def test_large_topk_metrics_round_trip_and_convert_serial_p50(tmp_path: Path):
 def test_rest_formatter_exports_large_topk_metrics():
     test_result = _large_topk_test_result(
         Metric(
+            load_duration=1129.4487,
             serial_latency_p50=0.25,
             conc_latency_p50_list=[0.3],
             recall_at={100: 0.9},
@@ -194,6 +195,7 @@ def test_rest_formatter_exports_large_topk_metrics():
 
     formatted = format_results([test_result], task_label="large-topk")[0]
 
+    assert formatted["load_duration"] == 1129.4487
     assert formatted["serial_latency_p50"] == 0.25
     assert formatted["conc_latency_p50_list"] == [0.3]
     assert formatted["recall_at"] == {100: 0.9}
