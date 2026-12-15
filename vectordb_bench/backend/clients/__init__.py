@@ -78,6 +78,7 @@ class DB(Enum):
     Adbpg = "AnalyticDB for PostgreSQL"
     HouyiDB = "HouyiDB"
     Databend = "Databend"
+    DotSphericalVecDB = "DotSphericalVecDB"
 
     def supports_case_label(self, label: "CaseLabel") -> bool:
         from ..cases import CaseLabel
@@ -344,6 +345,11 @@ class DB(Enum):
 
             return HouyiDB
 
+        if self == DB.DotSphericalVecDB:
+            from .dot_spherical_vecdb.dot_spherical_vecdb import DotSphericalVecDB
+
+            return DotSphericalVecDB
+
         msg = f"Unknown DB: {self.name}"
         raise ValueError(msg)
 
@@ -606,6 +612,11 @@ class DB(Enum):
             from .databend.config import DatabendConfig
 
             return DatabendConfig
+
+        if self == DB.DotSphericalVecDB:
+            from .dot_spherical_vecdb.config import DotSphericalConfig
+
+            return DotSphericalConfig
 
         msg = f"Unknown DB: {self.name}"
         raise ValueError(msg)
@@ -873,6 +884,11 @@ class DB(Enum):
             from .databend.config import DatabendIndexConfig
 
             return DatabendIndexConfig
+
+        if self == DB.DotSphericalVecDB:
+            from .dot_spherical_vecdb.config import DotSphericalE8Config, _dot_spherical_case_config
+
+            return _dot_spherical_case_config.get(index_type, DotSphericalE8Config)
 
         # DB.Pinecone, DB.Redis
         return EmptyDBCaseConfig
