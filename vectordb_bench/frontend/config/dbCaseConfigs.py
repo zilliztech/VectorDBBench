@@ -4122,6 +4122,49 @@ SeekDBLoadConfig = [
 ]
 SeekDBPerformanceConfig = SeekDBLoadConfig
 
+# Defaults are ClickHouse's own: M=32, ef_construction=128, hnsw_candidate_list_size_for_search=256.
+CaseConfigParamInput_M_Clickhouse = CaseConfigInput(
+    label=CaseConfigParamType.M,
+    inputHelp="HNSW max connections per layer (M), ClickHouse rejects values below 2",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 2,
+        "max": 1024,
+        "value": 32,
+    },
+)
+
+CaseConfigParamInput_EFConstruction_Clickhouse = CaseConfigInput(
+    label=CaseConfigParamType.EFConstruction,
+    inputHelp="HNSW candidate list size for construction",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 1,
+        "max": 4096,
+        "value": 128,
+    },
+)
+
+CaseConfigParamInput_EF_Clickhouse = CaseConfigInput(
+    label=CaseConfigParamType.EF,
+    inputHelp="HNSW candidate list size for search (hnsw_candidate_list_size_for_search)",
+    inputType=InputType.Number,
+    inputConfig={
+        "min": 1,
+        "max": 4096,
+        "value": 256,
+    },
+)
+
+ClickhouseLoadConfig = [
+    CaseConfigParamInput_M_Clickhouse,
+    CaseConfigParamInput_EFConstruction_Clickhouse,
+]
+ClickhousePerformanceConfig = [
+    *ClickhouseLoadConfig,
+    CaseConfigParamInput_EF_Clickhouse,
+]
+
 # Map DB to config
 WarmPerformanceConfig = [
     CaseConfigInput(
@@ -4268,6 +4311,10 @@ CASE_CONFIG_MAP = {
     DB.SeekDB: {
         CaseLabel.Load: SeekDBLoadConfig,
         CaseLabel.Performance: SeekDBPerformanceConfig,
+    },
+    DB.Clickhouse: {
+        CaseLabel.Load: ClickhouseLoadConfig,
+        CaseLabel.Performance: ClickhousePerformanceConfig,
     },
     DB.TencentElasticsearch: {
         CaseLabel.Load: TencentElasticsearchLoadingConfig,
