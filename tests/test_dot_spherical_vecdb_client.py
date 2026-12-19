@@ -1,4 +1,4 @@
-"""Unit tests for the DOT Spherical VecDB v2.3.1 VectorDBBench client."""
+"""Unit tests for the DOT Spherical VecDB v2.4.0 VectorDBBench client."""
 
 from __future__ import annotations
 

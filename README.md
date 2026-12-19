@@ -99,7 +99,7 @@ All the database client supported
 | volc_mysql               | `pip install vectordb-bench[volc_mysql]`    |
 | adbpg                    | `pip install vectordb-bench[adbpg]`         |
 | databend                 | `pip install vectordb-bench[databend]`      |
-| dotsphericalvecdb        | `pip install vectordb-bench` + `pip install "git+https://github.com/Nondual-Observer/dot-spherical-vecdb.git@v2.3.1"` |
+| dotsphericalvecdb        | `pip install vectordb-bench` + `pip install "git+https://github.com/Nondual-Observer/dot-spherical-vecdb.git@v2.4.0"` |
 
 ### Run
 
@@ -1063,7 +1063,7 @@ To list the options for Databend, execute `vectordbbench databend --help`. The f
 
 ### Run DOT Spherical VecDB from command line
 
-DOT Spherical VecDB is a pure-CPU zero-dependency C++17 spherical quantizer and compressed-domain engine (HNSW-Paley4, IVF-Paley4 with Local-APL, optional 1-bit E8-240 residual, zero padding on multiples of 32, and `mmap=True` persistence). Install v2.3.1 (`pip install "git+https://github.com/Nondual-Observer/dot-spherical-vecdb.git@v2.3.1"`) and run:
+DOT Spherical VecDB is a pure-CPU zero-dependency C++17 spherical quantizer and compressed-domain engine (HNSW-Paley4, IVF-Paley4 with Local-APL, optional 1-bit E8-240 residual, zero padding on multiples of 32, and `mmap=True` persistence). Install v2.4.0 (`pip install "git+https://github.com/Nondual-Observer/dot-spherical-vecdb.git@v2.4.0"`) and run:
 
 ```shell
 vectordbbench dotsphericalvecdb \

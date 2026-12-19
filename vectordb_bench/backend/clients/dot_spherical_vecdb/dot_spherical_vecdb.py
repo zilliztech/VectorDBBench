@@ -1,4 +1,4 @@
-"""VectorDBBench client adapter for DOT Spherical VecDB (SVDB3 v2.3.1).
+"""VectorDBBench client adapter for DOT Spherical VecDB (SVDB3 v2.4.0).
 
 Supports VectorDBBench's multi-threaded and multi-process lifecycle:
   - Load (`ConcurrentInsertRunner` / `SerialInsertRunner`): thread-safe concurrent insertions
@@ -7,7 +7,7 @@ Supports VectorDBBench's multi-threaded and multi-process lifecycle:
     reload across `spawn` worker processes (`0` RAM duplication across 1..35 workers)
     and thread-local prepared buffers for lock-free concurrent queries.
 
-Upstream dependency: https://github.com/Nondual-Observer/dot-spherical-vecdb (v2.3.1, Non-Commercial Research License).
+Upstream dependency: https://github.com/Nondual-Observer/dot-spherical-vecdb (v2.4.0, Non-Commercial Research License).
 """
 
 from __future__ import annotations
@@ -67,8 +67,8 @@ def _import_spherical_index(lib_path: str | None = None) -> tuple[Any, Any]:
         from spherical_index import SphericalHNSWIndex, SphericalIVFIndex
     except ImportError as exc:
         msg = (
-            "DOT Spherical VecDB is not installed. Install v2.3.1 with: "
-            'pip install "git+https://github.com/Nondual-Observer/dot-spherical-vecdb.git@v2.3.1"'
+            "DOT Spherical VecDB is not installed. Install v2.4.0 with: "
+            'pip install "git+https://github.com/Nondual-Observer/dot-spherical-vecdb.git@v2.4.0"'
         )
         raise ImportError(msg) from exc
     return SphericalHNSWIndex, SphericalIVFIndex
@@ -358,9 +358,12 @@ class DotSphericalVecDB(VectorDB):
                 self._dirty = False
 
     def _effective_rerank_k(self, k: int) -> int:
-        if self.e8_residual or self.fp16_rerank:
-            return max(self.rerank_k, int(k))
-        return int(self.rerank_k)
+        if not (self.e8_residual or self.fp16_rerank):
+            return 0
+        rr = max(self.rerank_k, int(k))
+        if self.mode == "hnsw":
+            return min(rr, max(self.ef_search, int(k)))
+        return rr
 
     def _map_ids(self, valid: np.ndarray) -> list[int]:
         if not getattr(self._index, "_has_custom_ids", False) and self._id_map is not None:
