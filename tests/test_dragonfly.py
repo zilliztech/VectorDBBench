@@ -1,5 +1,7 @@
 import sys
+import tomllib
 import types
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 try:
@@ -26,7 +28,7 @@ from vectordb_bench.backend.clients import DB
 from vectordb_bench.backend.clients.api import MetricType
 from vectordb_bench.backend.clients.dragonfly import cli as dragonfly_cli
 from vectordb_bench.backend.clients.dragonfly.config import DragonflyConfig, DragonflyHNSWConfig
-from vectordb_bench.backend.clients.dragonfly.dragonfly import Dragonfly
+from vectordb_bench.backend.clients.dragonfly.dragonfly import Dragonfly, _is_missing_index_error
 from vectordb_bench.backend.filter import IntFilter, LabelFilter, non_filter
 
 DB_CONFIG = {
@@ -40,8 +42,10 @@ DB_CONFIG = {
 
 
 def make_client(conn: MagicMock, **kwargs) -> Dragonfly:
+    kwargs.setdefault("drop_old", True)
+    case_config = kwargs.pop("case_config", None) or DragonflyHNSWConfig()
     with patch("redis.Redis", return_value=conn):
-        return Dragonfly(dim=4, db_config=DB_CONFIG, db_case_config=DragonflyHNSWConfig(), **kwargs)
+        return Dragonfly(dim=kwargs.pop("dim", 4), db_config=DB_CONFIG, db_case_config=case_config, **kwargs)
 
 
 def missing_index_conn() -> MagicMock:
@@ -51,12 +55,48 @@ def missing_index_conn() -> MagicMock:
 
     def execute(*args):
         if args[0] == "FT.INFO":
-            raise redis.exceptions.ResponseError("Unknown Index name")
+            raise redis.exceptions.ResponseError(f"{args[1]}: no such index")
         return b"OK"
 
     conn.execute_command.side_effect = execute
     conn.scan_iter.return_value = iter([])
     return conn
+
+
+def index_info(*, dim="4", metric="COSINE", m="16", ef_construction="200", label=False) -> list:
+    """An FT.INFO reply shaped like Dragonfly v2.1.0's (RESP2, flat lists of bytes)."""
+    attributes = [[b"identifier", b"metadata", b"attribute", b"metadata", b"type", b"NUMERIC"]]
+    if label:
+        attributes.append([b"identifier", b"label", b"attribute", b"label", b"type", b"TAG", b"SEPARATOR", b","])
+    attributes.append(
+        [
+            b"identifier", b"vector", b"attribute", b"vector", b"type", b"VECTOR",
+            b"algorithm", b"HNSW", b"data_type", b"FLOAT32",
+            b"dim", dim.encode(), b"distance_metric", metric.encode(),
+            b"initial_cap", b"1000", b"M", m.encode(),
+            b"ef_construction", ef_construction.encode(), b"ef_runtime", b"10", b"epsilon", b"0.01",
+        ]
+    )  # fmt: skip
+    return [b"index_name", b"vdbbench_dragonfly", b"attributes", attributes, b"num_docs", 0]
+
+
+def conn_with_info(reply) -> MagicMock:
+    conn = MagicMock()
+
+    def execute(*args):
+        if args[0] == "FT.INFO":
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        return b"OK"
+
+    conn.execute_command.side_effect = execute
+    conn.scan_iter.return_value = iter([])
+    return conn
+
+
+def command_names(conn: MagicMock) -> list[str]:
+    return [c.args[0] for c in conn.execute_command.call_args_list]
 
 
 def test_db_resolves():
@@ -94,7 +134,7 @@ def test_creates_hnsw_index_with_prefix():
 
 def test_label_field_only_with_scalar_labels():
     conn = missing_index_conn()
-    make_client(conn, with_scalar_labels=True)
+    make_client(conn, with_scalar_labels=True, drop_old=True)
     create = next(c.args for c in conn.execute_command.call_args_list if c.args[0] == "FT.CREATE")
     assert create[create.index("label") + 1] == "TAG"
 
@@ -197,3 +237,84 @@ def test_cli_passes_config():
     assert kwargs["db_config"].ssl is False
     assert kwargs["db_case_config"].index_param()["params"] == {"M": 32, "efConstruction": 128}
     assert kwargs["db_case_config"].search_param()["params"]["ef"] == 64
+
+
+def test_skip_load_reuses_matching_index_without_touching_it():
+    conn = conn_with_info(index_info())
+    make_client(conn, drop_old=False)
+    assert command_names(conn) == ["FT.INFO"]
+    conn.scan_iter.assert_not_called()
+    conn.unlink.assert_not_called()
+
+
+def test_skip_load_fails_when_index_is_missing():
+    conn = missing_index_conn()
+    with pytest.raises(ValueError, match="does not exist"):
+        make_client(conn, drop_old=False)
+    assert "FT.CREATE" not in command_names(conn)
+
+
+@pytest.mark.parametrize(
+    ("reply", "case_config", "dim", "expected"),
+    [
+        (index_info(metric="L2"), DragonflyHNSWConfig(), 4, "distance_metric: index has L2, config wants COSINE"),
+        (index_info(m="16"), DragonflyHNSWConfig(M=32), 4, "m: index has 16, config wants 32"),
+        (index_info(ef_construction="100"), DragonflyHNSWConfig(), 4, "ef_construction: index has 100"),
+        (index_info(dim="8"), DragonflyHNSWConfig(), 4, "dim: index has 8, config wants 4"),
+    ],
+)
+def test_skip_load_fails_when_index_does_not_match_config(reply, case_config, dim, expected):
+    conn = conn_with_info(reply)
+    with pytest.raises(ValueError, match="does not match the run config") as exc:
+        make_client(conn, drop_old=False, case_config=case_config, dim=dim)
+    assert expected in str(exc.value)
+    assert "FT.CREATE" not in command_names(conn)
+
+
+def test_skip_load_keeps_query_time_ef_adjustable():
+    conn = conn_with_info(index_info())
+    make_client(conn, drop_old=False, case_config=DragonflyHNSWConfig(ef=500))
+
+
+def test_skip_load_requires_label_field_when_scalar_labels_enabled():
+    with pytest.raises(ValueError, match="label"):
+        make_client(conn_with_info(index_info()), drop_old=False, with_scalar_labels=True)
+    make_client(conn_with_info(index_info(label=True)), drop_old=False, with_scalar_labels=True)
+
+
+def test_denied_index_lookup_never_cleans_up():
+    import redis
+
+    denied = redis.exceptions.ResponseError("NOPERM this user has no permissions to run the 'ft.info' command")
+    for drop_old in (True, False):
+        conn = conn_with_info(denied)
+        conn.scan_iter.return_value = iter([b"vdbbench_dragonfly:1"])
+        with pytest.raises(redis.exceptions.ResponseError, match="NOPERM"):
+            make_client(conn, drop_old=drop_old)
+        conn.scan_iter.assert_not_called()
+        conn.unlink.assert_not_called()
+        assert "FT.DROPINDEX" not in command_names(conn)
+        assert "FT.CREATE" not in command_names(conn)
+
+
+def test_drop_old_on_confirmed_missing_index_still_cleans_up_keys():
+    conn = missing_index_conn()
+    conn.scan_iter.return_value = iter([b"vdbbench_dragonfly:1"])
+    make_client(conn, drop_old=True)
+    conn.unlink.assert_called_once_with(b"vdbbench_dragonfly:1")
+    assert "FT.DROPINDEX" not in command_names(conn)
+    assert "FT.CREATE" in command_names(conn)
+
+
+def test_only_missing_index_messages_count_as_missing():
+    import redis
+
+    for message in ("vdbbench_dragonfly: no such index", "Unknown Index name"):
+        assert _is_missing_index_error(redis.exceptions.ResponseError(message))
+    for message in ("NOPERM this user has no permissions to run the 'ft.info' command", "LOADING Dragonfly is loading"):
+        assert not _is_missing_index_error(redis.exceptions.ResponseError(message))
+
+
+def test_dragonfly_extra_requires_redis_5():
+    pyproject = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
+    assert pyproject["project"]["optional-dependencies"]["dragonfly"] == ["redis>=5.0.0"]

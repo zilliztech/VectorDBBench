@@ -22,6 +22,34 @@ def escape_tag_value(value: str) -> str:
     return _TAG_ESCAPE.sub(r"\\\1", value)
 
 
+def _text(value: Any) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+def _as_pairs(flat: Any) -> dict[str, Any]:
+    """Turn a flat RESP2 key/value list into a dict with lowercase keys."""
+    items = iter(flat)
+    return {_text(key).lower(): value for key, value in zip(items, items, strict=False)}
+
+
+def _index_attributes(info: Any) -> dict[str, dict[str, str]]:
+    """Map each indexed attribute name to its FT.INFO properties (lowercase keys, string values)."""
+    attributes = _as_pairs(info).get("attributes") or []
+    result: dict[str, dict[str, str]] = {}
+    for attribute in attributes:
+        props = {key: _text(value) for key, value in _as_pairs(attribute).items()}
+        name = props.get("attribute") or props.get("identifier")
+        if name:
+            result[name] = props
+    return result
+
+
+def _is_missing_index_error(error: Exception) -> bool:
+    # Dragonfly replies "<name>: no such index"; Redis-family servers say "Unknown Index name".
+    message = str(error).lower()
+    return "no such index" in message or "unknown index" in message
+
+
 _DROP_CHUNK_SIZE = 10_000
 _INSERT_CHUNK_SIZE = 1_000
 
@@ -58,7 +86,9 @@ class Dragonfly(VectorDB):
         try:
             if drop_old:
                 self._drop_index(conn)
-            self._make_index(dim, conn)
+                self._make_index(dim, conn)
+            else:
+                self._validate_index(dim, conn)
         finally:
             conn.close()
 
@@ -75,11 +105,20 @@ class Dragonfly(VectorDB):
         )
 
     def _index_exists(self, conn: redis.Redis) -> bool:
+        return self._index_info(conn) is not None
+
+    def _index_info(self, conn: redis.Redis) -> Any | None:
+        """Return the FT.INFO reply, or None only when the server confirms the index is missing.
+
+        Any other error (for example a denied lookup) is re-raised so callers never mistake
+        "could not look it up" for "does not exist".
+        """
         try:
-            conn.execute_command("FT.INFO", self.collection_name)
-        except redis.exceptions.ResponseError:
-            return False
-        return True
+            return conn.execute_command("FT.INFO", self.collection_name)
+        except redis.exceptions.ResponseError as e:
+            if _is_missing_index_error(e):
+                return None
+            raise
 
     def _drop_index(self, conn: redis.Redis) -> None:
         if self._index_exists(conn):
@@ -104,10 +143,47 @@ class Dragonfly(VectorDB):
         if deleted:
             log.info("Dragonfly deleted %s documents with prefix %s", deleted, self.key_prefix)
 
-    def _make_index(self, vector_dimensions: int, conn: redis.Redis) -> None:
-        if self._index_exists(conn):
-            return
+    def _validate_index(self, vector_dimensions: int, conn: redis.Redis) -> None:
+        """Search-only runs reuse an existing index, so fail early unless it matches the config."""
+        info = self._index_info(conn)
+        if info is None:
+            msg = (
+                f"Dragonfly index {self.collection_name!r} does not exist, so there is nothing to search. "
+                "Run the drop-old and load stages first."
+            )
+            raise ValueError(msg)
 
+        index_param = self.case_config.index_param()
+        expected = {
+            "algorithm": "HNSW",
+            "dim": str(vector_dimensions),
+            "distance_metric": index_param["metric_type"],
+            "m": str(index_param["params"]["M"]),
+            "ef_construction": str(index_param["params"]["efConstruction"]),
+        }
+        attributes = _index_attributes(info)
+        vector = attributes.get("vector")
+        if vector is None or vector.get("type") != "VECTOR":
+            msg = f"Dragonfly index {self.collection_name!r} has no 'vector' VECTOR field"
+            raise ValueError(msg)
+
+        mismatches = []
+        for key, want in expected.items():
+            have = vector.get(key)
+            if have is None or have.upper() != want.upper():
+                mismatches.append(f"{key}: index has {have}, config wants {want}")
+        if self.with_scalar_labels:
+            label = attributes.get("label")
+            if label is None or label.get("type") != "TAG":
+                mismatches.append("label: index has no TAG field, but scalar labels are enabled")
+        if mismatches:
+            msg = (
+                f"Dragonfly index {self.collection_name!r} does not match the run config "
+                f"({'; '.join(mismatches)}). Re-run with drop-old and load, or use matching settings."
+            )
+            raise ValueError(msg)
+
+    def _make_index(self, vector_dimensions: int, conn: redis.Redis) -> None:
         index_param = self.case_config.index_param()
         schema = [
             "metadata",
