@@ -7,15 +7,15 @@ class YellowPhoenixOneConfig(DBConfig):
     """Connection info for the YellowPhoenixOne local engine.
 
     All fields are local paths (no server): the engine is a single-binary
-    graph-ANN walker driven over a socket (one shared serve-socket process
-    per (data_dir, ef, k) across all harness worker processes).
+    graph-ANN walker driven over a shared unix socket (serve-socket).
     """
 
-    engine_bin: str  # glove_engine serve binary
+    engine_bin: str  # glove_engine serve-socket binary
     builder_bin: str  # pq_vamana graph builder binary
     fit_prep: str  # fit_prep.py (ITQ/codebook prep, python+stdlib+numpy)
     workdir: str  # root for per-collection data dirs
-    coloc_bin: str = ""  # gf_coloc_build fold binary (optional speed arm)
+    coloc_bin: str = ""  # coloc_build fold binary (optional speed arm)
+    coloc: bool = False  # per-edge colocation (opt-in; OFF is faster on 768-d multi-core)
     _extra_empty_skip = frozenset({"db_label", "version", "note"})
 
     def to_dict(self) -> dict:
@@ -25,6 +25,7 @@ class YellowPhoenixOneConfig(DBConfig):
             "fit_prep": self.fit_prep,
             "workdir": self.workdir,
             "coloc_bin": self.coloc_bin,
+            "coloc": self.coloc,
         }
 
 

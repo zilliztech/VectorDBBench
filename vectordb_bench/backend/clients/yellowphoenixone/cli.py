@@ -32,7 +32,15 @@ class YellowPhoenixOneTypedDict(CommonTypedDict):
     ]
     coloc_bin: Annotated[
         str,
-        click.option("--coloc-bin", type=str, default="", help="path to gf_coloc_build (coloc fold; optional)"),
+        click.option("--coloc-bin", type=str, default="", help="path to coloc_build (per-edge coloc fold; enables --coloc)"),
+    ]
+    coloc: Annotated[
+        bool,
+        click.option(
+            "--coloc/--no-coloc",
+            default=False,
+            help="enable per-edge colocation (helps single-core; hurts 768-d multi-core bandwidth)",
+        ),
     ]
     ef: Annotated[
         int,
@@ -61,6 +69,7 @@ def YellowPhoenixOne(**parameters: Unpack[YellowPhoenixOneTypedDict]):
             fit_prep=parameters["fit_prep"],
             workdir=parameters["workdir"],
             coloc_bin=parameters["coloc_bin"],
+            coloc=parameters["coloc"] or bool(parameters["coloc_bin"]),
         ),
         db_case_config=YellowPhoenixOneIndexConfig(
             ef=parameters["ef"],

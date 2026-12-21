@@ -3,7 +3,10 @@
 Single-core 2-bit quantized Vamana-class walk with exact f32 re-rank.
 Data path: insert_embeddings accumulates train.f32 + ids.i64 (dataset-id
 order) -> optimize() runs fit_prep (ITQ/codebook) + pq_vamana (champion
-recipe, env-dial pinned) + gf_coloc_build fold -> glove_engine serve-socket
+recipe, env-dial pinned) + optional coloc_build fold (opt-in; OFF by default
+because 6.6KB colocated rows at 768-d saturate memory bandwidth on multi-core
+VMs: measured 26.43 vs 15.73 QPS serial, 22.64 vs 4.96 QPS @ conc-80) ->
+glove_engine serve-socket
 subprocess: ONE engine process per (data_dir, ef, k), shared by ALL harness
 worker processes over a unix socket (2026-12-09 OOM fix — the old per-process
 pipe mode spawned N full engine copies and OOM-killed the box at concurrency).
@@ -92,10 +95,9 @@ class YellowPhoenixOne(VectorDB):
 
     def _sock_alive(self, sock_path: str) -> bool:
         try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(2)
-            s.connect(sock_path)
-            s.close()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(2)
+                s.connect(sock_path)
             return True
         except OSError:
             return False
@@ -110,8 +112,13 @@ class YellowPhoenixOne(VectorDB):
             if self._sock_alive(self._srv[1]):
                 return
             self._srv = None
+        # Turbo arm (2026-12-13; default OFF 2026-12-21): arm CLOC colocation only
+        # when db_config['coloc'] is True AND coloc2bit.bin exists. Include coloc in
+        # the socket key so a coloc server and a non-coloc server never share /tmp/ypsock_*.
+        coloc_path = os.path.join(self.data_dir, "coloc2bit.bin")
+        use_coloc = bool(self.db_config.get("coloc", False)) and os.path.exists(coloc_path)
         key = hashlib.md5(
-            f"{self.db_config['engine_bin']}|{self.data_dir}|{ef}|{k}".encode()
+            f"{self.db_config['engine_bin']}|{self.data_dir}|{ef}|{k}|coloc={int(use_coloc)}".encode()
         ).hexdigest()[:16]
         sock_path = f"/tmp/ypsock_{key}.sock"
         lock_path = f"/tmp/ypsock_{key}.spawnlock"
@@ -129,6 +136,10 @@ class YellowPhoenixOne(VectorDB):
                     GLOVE_SOCK=sock_path,
                     GLOVE_IDLE_EXIT="600",
                 )
+                if use_coloc:
+                    env.setdefault("GLOVE_COLOC", coloc_path)
+                else:
+                    env.pop("GLOVE_COLOC", None)
                 proc = subprocess.Popen(
                     [self.db_config["engine_bin"], "serve-socket", self.data_dir],
                     env=env,
@@ -144,7 +155,7 @@ class YellowPhoenixOne(VectorDB):
                         )
                     if os.path.exists(sock_path) and self._sock_alive(sock_path):
                         self._srv = (proc, sock_path, ef, k)
-                        log.info(f"{self.name} serve-socket ready (sock={sock_path})")
+                        log.info(f"{self.name} serve-socket ready (coloc={use_coloc}, sock={sock_path})")
                         return
                     time.sleep(0.5)
                 proc.kill()
@@ -174,7 +185,9 @@ class YellowPhoenixOne(VectorDB):
             with open(self.train_f32, "ab") as f:
                 arr.tofile(f)
             # persist dataset ids in row order (search maps row -> id)
-            np.asarray(metadata, dtype=np.int64).tofile(open(self.ids_i64, "ab"))
+            with open(self.ids_i64, "ab") as f:
+                np.asarray(metadata, dtype=np.int64).tofile(f)
+            self._ids = None  # invalidate lazy id cache if rows were appended
             return n, None
         except Exception as e:
             log.warning(f"{self.name} insert failed: {e}")
@@ -207,16 +220,22 @@ class YellowPhoenixOne(VectorDB):
              os.path.join(self.data_dir, "pq_meta.json"), self.train_f32, graph],
             check=True, env=benv,
         )
-        # coloc fold (speed arm; non-fatal like the VIBE profile — the engine
-        # only arms coloc when coloc2bit.bin exists)
+        # coloc fold (opt-in speed arm; non-fatal — engine arms coloc only when
+        # coloc=True and coloc2bit.bin exists). Always drop any stale artifact
+        # from an earlier build so a failed/disabled fold never arms old bytes.
+        coloc_out = os.path.join(self.data_dir, "coloc2bit.bin")
+        if os.path.exists(coloc_out):
+            os.remove(coloc_out)
         coloc_bin = self.db_config.get("coloc_bin", "")
-        if coloc_bin and os.path.exists(coloc_bin):
+        if not self.db_config.get("coloc", False):
+            log.info(f"{self.name} coloc disabled (default) — serving without the coloc arm")
+        elif coloc_bin and os.path.exists(coloc_bin):
             try:
                 subprocess.run(
                     [coloc_bin, graph,
                      os.path.join(self.data_dir, "codes2bit.u8"),
                      os.path.join(self.data_dir, "dec_norm2.f32"),
-                     os.path.join(self.data_dir, "coloc2bit.bin")],
+                     coloc_out],
                     check=True, env=dict(os.environ),
                 )
                 log.info(f"{self.name} coloc fold complete")
@@ -261,10 +280,12 @@ class YellowPhoenixOne(VectorDB):
         if len(raw) < 4 * k:
             raise RuntimeError(f"{self.name}: short read from engine ({len(raw)}/{4*k} bytes)")
         rows = np.frombuffer(raw, dtype=np.uint32).astype(np.int64)
+        rows = rows[rows != 0xFFFFFFFF]  # drop engine sentinel padding
         ids = self._load_ids()
-        if ids is not None and len(ids) > rows.max(initial=0):
-            return ids[rows].tolist()
-        return rows.tolist()
+        if ids is None:
+            raise RuntimeError(f"{self.name}: {self.ids_i64} missing; cannot map rows to dataset ids")
+        valid = rows < len(ids)
+        return ids[rows[valid]].tolist()
 
     def __del__(self):
         try:
