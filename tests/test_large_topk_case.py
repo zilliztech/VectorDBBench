@@ -8,7 +8,7 @@ from vectordb_bench.backend.cases import CaseLabel, CaseType
 from vectordb_bench.backend.clients import DB
 from vectordb_bench.backend.clients.api import EmptyDBCaseConfig
 from vectordb_bench.backend.data_source import DatasetSource
-from vectordb_bench.backend.dataset import DatasetManager, DatasetWithSizeType
+from vectordb_bench.backend.dataset import DatasetWithSizeType
 from vectordb_bench.backend.runner.mp_runner import MultiProcessingSearchRunner
 from vectordb_bench.backend.runner.serial_runner import SerialSearchRunner
 from vectordb_bench.backend.task_runner import CaseRunner, RunningStatus
@@ -197,7 +197,7 @@ def test_case_runner_rejects_unsupported_laion_k_before_db_init(monkeypatch, cas
         return self.resolve_search_files(k=case_config.k, filters=kwargs["filters"])
 
     monkeypatch.setattr(CaseRunner, "init_db", fake_init_db)
-    monkeypatch.setattr(DatasetManager, "prepare", fake_prepare)
+    monkeypatch.setattr(type(runner.ca.dataset), "prepare", fake_prepare)
 
     with pytest.raises(ValueError, match="LAION"):
         runner._pre_run(drop_old=False)
@@ -235,7 +235,7 @@ def test_cloud_cold_latency_keeps_standard_query_artifacts_for_large_k(monkeypat
         return True
 
     monkeypatch.setattr(CaseRunner, "init_db", fake_init_db)
-    monkeypatch.setattr(DatasetManager, "prepare", fake_prepare)
+    monkeypatch.setattr(type(runner.ca.dataset), "prepare", fake_prepare)
 
     runner._pre_run(drop_old=False)
 

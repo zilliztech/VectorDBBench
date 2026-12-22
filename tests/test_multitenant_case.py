@@ -8,7 +8,7 @@ from vectordb_bench.backend.clients import DB
 from vectordb_bench.backend.clients.api import EmptyDBCaseConfig, VectorDB
 from vectordb_bench.backend.clients.zilliz_cloud.config import AutoIndexConfig, ZillizCloudConfig
 from vectordb_bench.backend.data_source import DatasetSource
-from vectordb_bench.backend.dataset import DatasetManager, DatasetWithSizeType
+from vectordb_bench.backend.dataset import DatasetWithSizeType
 from vectordb_bench.backend.filter import FilterOp
 from vectordb_bench.backend.payload import PayloadProfile
 from vectordb_bench.backend.task_runner import CaseRunner, RunningStatus
@@ -147,12 +147,13 @@ def test_search_only_zilliz_multitenant_validates_existing_partition_key_schema(
         calls.append(("prepare", None))
 
     monkeypatch.setattr(CaseRunner, "init_db", fake_init_db)
-    monkeypatch.setattr(DatasetManager, "prepare", fake_prepare)
+    monkeypatch.setattr(type(runner.ca.dataset), "prepare", fake_prepare)
 
     runner._pre_run(drop_old=False)
 
     assert ("validate_schema", None) in calls
     assert calls[0][0] == "set_context"
+    assert ("prepare", None) in calls
 
 
 def test_zilliz_multitenant_create_still_requires_partition_key() -> None:
