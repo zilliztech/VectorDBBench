@@ -11,6 +11,11 @@ class FilterOp(StrEnum):
     NonFilter = "NonFilter"
 
 
+def _to_percent(rate: float) -> float:
+    # 0.29 * 100 is 28.999999999999996, which int() would cut down to 28
+    return round(rate * 100, 6)
+
+
 class Filter(BaseModel):
     type: FilterOp
     filter_rate: float = 0.0
@@ -62,7 +67,7 @@ class NewIntFilter(Filter):
 
     @property
     def int_rate(self) -> str:
-        r = self.filter_rate * 100
+        r = _to_percent(self.filter_rate)
         if 1 <= r <= 99:
             return f"int_{int(r)}p"
         return f"int_{r:.1f}p"
@@ -83,7 +88,7 @@ class LabelFilter(Filter):
 
     @property
     def label_value(self) -> str:
-        p = self.label_percentage * 100
+        p = _to_percent(self.label_percentage)
         if p >= 1:
             return f"label_{int(p)}p"  # such as 5p, 20p, 1p, ...
         return f"label_{p:.1f}p"  # such as 0.1p, 0.5p, ...
