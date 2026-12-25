@@ -99,6 +99,7 @@ All the database client supported
 | volc_mysql               | `pip install vectordb-bench[volc_mysql]`    |
 | adbpg                    | `pip install vectordb-bench[adbpg]`         |
 | databend                 | `pip install vectordb-bench[databend]`      |
+| byteverity               | `pip install vectordb-bench`                |
 
 ### Run
 
@@ -1059,6 +1060,24 @@ To list the options for Databend, execute `vectordbbench databend --help`. The f
   --recluster                     In optimize, CLUSTER BY the vector column and
                                   RECLUSTER FINAL (k-means block layout)
 ```
+
+### Run ByteVerity from command line
+
+ByteVerity VectorDB v0.3 supports Graph-RaBitQ4, Exact-SQ8, IVF-RaBitQ4, and IVF-RaBitQ1 with zero extra Python client dependencies (`pip install vectordb-bench`). Start `bv-vectordb-server` (or pass `--host "" --lib-path /path/to/libbv_vectordb.so` for direct C99 ABI mode) and run:
+
+```shell
+vectordbbench byteverity \
+  --case-type Performance768D1M \
+  --host 127.0.0.1 \
+  --port 19530 \
+  --mode graph_rabitq4 \
+  --ef-search 128 \
+  --rerank-k 128 \
+  --task-label <task_label> \
+  --db-label <db_label>
+```
+
+To list all options for ByteVerity, execute `vectordbbench byteverity --help`. See `vectordb_bench/backend/clients/byteverity/README.md` for release download and licensing details.
 
 #### Using a configuration file.
 
