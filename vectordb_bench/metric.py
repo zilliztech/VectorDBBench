@@ -1,8 +1,10 @@
 import logging
-from collections.abc import Iterable, Sequence
+from bisect import bisect_right
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import cache
 from itertools import islice
+from math import log2
 
 import numpy as np
 
@@ -159,29 +161,35 @@ def calc_ndcg(ground_truth: Iterable[int], got: Iterable[int], ideal_dcg: float)
 def calc_vector_metrics(
     count: int,
     ground_truth: Iterable[int],
-    got: Sequence[int],
+    got: Iterable[int],
     recall_cutoffs: Iterable[int] = RECALL_CUTOFFS,
 ) -> tuple[float, float, dict[int, float]]:
     if count <= 0:
         return 0.0, 0.0, {}
 
     ground_truth_ranks = _build_ground_truth_ranks(islice(ground_truth, count))
-    unique_results = set(islice(got, count))
-    recall = len(unique_results.intersection(ground_truth_ranks)) / count
-    ndcg = _calc_ndcg_from_ranks(ground_truth_ranks, unique_results, get_ideal_dcg(count))
-
-    recall_at = {}
-    for cutoff in recall_cutoffs:
-        if cutoff <= 0 or cutoff > count:
+    recall_at = dict.fromkeys((k for k in recall_cutoffs if 0 < k <= count), 0.0)
+    cutoffs = sorted(recall_at)
+    # The last bucket holds hits beyond every requested prefix.
+    first_hits = [0] * (len(cutoffs) + 1)
+    hits = 0
+    dcg = 0.0
+    for position, result in enumerate(islice(got, count)):
+        # Only the first occurrence can contribute, even at larger cutoffs.
+        rank = ground_truth_ranks.pop(result, None)
+        if rank is None:
             continue
-        hits = {
-            result
-            for result in islice(got, cutoff)
-            if (rank := ground_truth_ranks.get(result)) is not None and rank < cutoff
-        }
-        recall_at[cutoff] = len(hits) / cutoff
+        hits += 1
+        dcg += 1 / log2(rank + 2)
+        # A hit counts at every cutoff larger than both zero-based ranks.
+        first_hits[bisect_right(cutoffs, max(position, rank))] += 1
 
-    return recall, ndcg, recall_at
+    prefix_hits = 0
+    for i, k in enumerate(cutoffs):
+        prefix_hits += first_hits[i]
+        recall_at[k] = prefix_hits / k
+
+    return hits / count, dcg / get_ideal_dcg(count), recall_at
 
 
 def _positive_fts_qrels(ground_truth: dict[str, int] | list[int] | list[str]) -> dict[str, int]:

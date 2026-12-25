@@ -79,6 +79,17 @@ class TestUtils:
         assert ndcg == pytest.approx(calc_ndcg([10, 20, 30, 40], [10, 30, 20, 99], get_ideal_dcg(4)))
         assert recall_at == {2: 0.5, 4: 0.75}
 
+    def test_vector_metrics_read_each_prefix_from_the_same_results(self):
+        truth = [10, 20, 30, 40, 40]
+        results = [30, 30, 10, 99, 20, 40]
+        recall, ndcg, at = metric.calc_vector_metrics(
+            5, iter(truth), iter(results), recall_cutoffs=(5, 1, 3, 2, 4, 3, 0, 6)
+        )
+
+        assert recall == 3 / 5
+        assert ndcg == pytest.approx(calc_ndcg(truth, results[:5], get_ideal_dcg(5)))
+        assert at == {5: 3 / 5, 1: 0, 3: 2 / 3, 2: 0, 4: 1 / 2}
+
 
 class TestGetFiles:
     @pytest.mark.parametrize(
