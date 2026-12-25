@@ -113,6 +113,7 @@ COLOR_MAP = {
     DB.Doris.value: "#52CAA3",
     DB.Zvec.value: "#219FFF",
     DB.Warm.value: "#E8590C",
+    DB.HnswLite.value: "#0F766E",
 }
 
 COLORS_10 = [

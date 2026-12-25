@@ -4211,9 +4211,55 @@ WarmPerformanceConfig = [
     ),
 ]
 
+HnswLiteLoadConfig = [
+    CaseConfigInput(
+        label=CaseConfigParamType.m,
+        inputType=InputType.Number,
+        inputConfig={"min": 2, "max": 128, "value": 16},
+        inputHelp="HNSW graph M parameter.",
+    ),
+    CaseConfigInput(
+        label=CaseConfigParamType.ef_construction,
+        inputType=InputType.Number,
+        inputConfig={"min": 8, "max": MAX_STREAMLIT_INT, "value": 200},
+        inputHelp="HNSW ef_construction build beam width.",
+    ),
+    CaseConfigInput(
+        label=CaseConfigParamType.quantize_type,
+        inputType=InputType.Option,
+        inputConfig={"options": ["none", "sq8", "f16", "rabitq4"]},
+        inputHelp="Optional vector quantization codec.",
+    ),
+    CaseConfigInput(
+        label=CaseConfigParamType.rerank,
+        inputType=InputType.Bool,
+        inputConfig={"value": True},
+        inputHelp="Re-rank quantized candidates with full-precision vectors.",
+    ),
+    CaseConfigInput(
+        label=CaseConfigParamType.threads,
+        inputType=InputType.Number,
+        inputConfig={"min": 0, "max": MAX_STREAMLIT_INT, "value": 0},
+        inputHelp="Build threads; 0 uses all CPU cores.",
+    ),
+]
+HnswLitePerformanceConfig = [
+    *HnswLiteLoadConfig,
+    CaseConfigInput(
+        label=CaseConfigParamType.ef_search,
+        inputType=InputType.Number,
+        inputConfig={"min": 1, "max": MAX_STREAMLIT_INT, "value": 100},
+        inputHelp="HNSW ef_search query beam width.",
+    ),
+]
+
 CASE_CONFIG_MAP = {
     DB.Warm: {
         CaseLabel.Performance: WarmPerformanceConfig,
+    },
+    DB.HnswLite: {
+        CaseLabel.Load: HnswLiteLoadConfig,
+        CaseLabel.Performance: HnswLitePerformanceConfig,
     },
     DB.Milvus: {
         CaseLabel.Load: MilvusLoadConfig,
