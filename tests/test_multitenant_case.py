@@ -8,7 +8,7 @@ from vectordb_bench.backend.clients import DB
 from vectordb_bench.backend.clients.api import EmptyDBCaseConfig, VectorDB
 from vectordb_bench.backend.clients.zilliz_cloud.config import AutoIndexConfig, ZillizCloudConfig
 from vectordb_bench.backend.data_source import DatasetSource
-from vectordb_bench.backend.dataset import DatasetManager, DatasetWithSizeType
+from vectordb_bench.backend.dataset import DatasetWithSizeType
 from vectordb_bench.backend.filter import FilterOp
 from vectordb_bench.backend.payload import PayloadProfile
 from vectordb_bench.backend.task_runner import CaseRunner, RunningStatus
@@ -147,12 +147,13 @@ def test_search_only_zilliz_multitenant_validates_existing_partition_key_schema(
         calls.append(("prepare", None))
 
     monkeypatch.setattr(CaseRunner, "init_db", fake_init_db)
-    monkeypatch.setattr(DatasetManager, "prepare", fake_prepare)
+    monkeypatch.setattr(type(runner.ca.dataset), "prepare", fake_prepare)
 
     runner._pre_run(drop_old=False)
 
     assert ("validate_schema", None) in calls
     assert calls[0][0] == "set_context"
+    assert ("prepare", None) in calls
 
 
 def test_zilliz_multitenant_create_still_requires_partition_key() -> None:
@@ -180,13 +181,14 @@ class FakeTurboNamespace:
     def __init__(self):
         self.write_calls = []
         self.query_calls = []
+        self.with_raw_response = SimpleNamespace(query=self.raw_query)
 
     def write(self, **kwargs):
         self.write_calls.append(kwargs)
 
-    def query(self, **kwargs):
+    def raw_query(self, **kwargs):
         self.query_calls.append(kwargs)
-        return SimpleNamespace(rows=[SimpleNamespace(id="10")])
+        return SimpleNamespace(http_response=SimpleNamespace(content=b'{"rows":[{"id":"10"}]}'))
 
     def metadata(self):
         return {"index": {"unindexed_bytes": 0}}
@@ -239,7 +241,8 @@ def test_turbopuffer_groups_multitenant_insert_and_search(monkeypatch):
     assert fake_client.namespaces["mt_tenant_0001"].query_calls
 
 
-def test_turbopuffer_multitenant_insert_preserves_scalar_payload_labels(monkeypatch):
+@pytest.fixture
+def scalar_turbo_db(monkeypatch: pytest.MonkeyPatch) -> tuple[VectorDB, FakeTurboClient]:
     from vectordb_bench.backend.clients.api import MetricType
     from vectordb_bench.backend.clients.turbopuffer.config import TurboPufferIndexConfig
     from vectordb_bench.backend.clients.turbopuffer.turbopuffer import TurboPuffer
@@ -262,6 +265,13 @@ def test_turbopuffer_multitenant_insert_preserves_scalar_payload_labels(monkeypa
         with_scalar_labels=True,
     )
 
+    return db, fake_client
+
+
+def test_turbopuffer_multitenant_insert_preserves_scalar_payload_labels(
+    scalar_turbo_db: tuple[VectorDB, FakeTurboClient],
+) -> None:
+    db, fake_client = scalar_turbo_db
     with db.init():
         count, err = db.insert_embeddings(
             embeddings=[[1.0, 0.0], [0.0, 1.0]],
@@ -381,25 +391,18 @@ def test_turbopuffer_pins_multitenant_namespaces_on_init(monkeypatch):
     ]
 
 
-def test_turbopuffer_supports_scalar_label_payload_for_multitenant_search() -> None:
-    from vectordb_bench.backend.clients.turbopuffer.turbopuffer import TurboPuffer
-
-    fake_client = FakeTurboClient()
-    db = TurboPuffer.__new__(TurboPuffer)
-    db.client = fake_client
-    db.namespace = "single"
-    db.multitenant_namespace_prefix = "mt_"
-    db._ns_cache = {}
-    db._vector_field = "vector"
-    db._scalar_label_field = "label"
-    db._scalar_payload_label_field = "scalar_label"
-    db.expr = None
+def test_turbopuffer_supports_scalar_label_payload_for_multitenant_search(
+    scalar_turbo_db: tuple[VectorDB, FakeTurboClient],
+) -> None:
+    db, fake_client = scalar_turbo_db
 
     assert db.supports_payload_profile(PayloadProfile.SCALAR_LABEL)
-    assert db.search_embedding(
-        [1.0, 0.0],
-        k=50,
-        payload_profile=PayloadProfile.SCALAR_LABEL,
-        tenant="tenant_0001",
-    ) == [10]
+    with db.init():
+        result = db.search_embedding(
+            [1.0, 0.0],
+            k=50,
+            payload_profile=PayloadProfile.SCALAR_LABEL,
+            tenant="tenant_0001",
+        )
+    assert result == [10]
     assert fake_client.namespaces["mt_tenant_0001"].query_calls[0]["include_attributes"] == ["scalar_label"]
