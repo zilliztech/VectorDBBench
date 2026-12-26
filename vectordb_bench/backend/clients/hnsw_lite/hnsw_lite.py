@@ -8,16 +8,14 @@ import shutil
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 
 from vectordb_bench.backend.filter import Filter, FilterOp
 
 from ..api import MetricType, VectorDB
-
-if TYPE_CHECKING:
-    from .config import HnswLiteIndexConfig
+from .config import HnswLiteIndexConfig
 
 log = logging.getLogger(__name__)
 
@@ -44,16 +42,20 @@ class HnswLite(VectorDB):
         self,
         dim: int,
         db_config: dict,
-        db_case_config: HnswLiteIndexConfig,
+        db_case_config: HnswLiteIndexConfig | None,
         collection_name: str = "hnsw_lite_bench",
         drop_old: bool = False,
         with_scalar_labels: bool = False,
+        dataset_identity: dict | None = None,
         **kwargs,
     ):
+        if not isinstance(dataset_identity, dict) or not dataset_identity:
+            msg = "HnswLite requires a dataset identity to validate saved-index reuse"
+            raise ValueError(msg)
         self.name = "HnswLite"
         self.dim = dim
         self.db_config = db_config
-        self.case_config = db_case_config
+        self.case_config = db_case_config if db_case_config is not None else HnswLiteIndexConfig()
         self.collection_name = collection_name
         self.with_scalar_labels = with_scalar_labels
         self._range_filter_field: str | None = kwargs.get("range_filter_field")
@@ -62,29 +64,58 @@ class HnswLite(VectorDB):
         self._index = None
         self._active_filter_spec: dict | None = None
         self._compiled_filter = None
+        self._identity = json.loads(
+            json.dumps(
+                {
+                    "version": 1,
+                    "dataset": dataset_identity,
+                    "dim": dim,
+                    "with_scalar_labels": with_scalar_labels,
+                    "range_filter_field": self._range_filter_field,
+                    "build": self.case_config.index_param(),
+                }
+            )
+        )
 
         if drop_old and self.root.exists():
             shutil.rmtree(self.root)
-        self.root.mkdir(parents=True, exist_ok=True)
-        (self.root / CHUNK_DIR).mkdir(parents=True, exist_ok=True)
-        if not (self.root / MANIFEST_FILE).exists():
+        if (self.root / MANIFEST_FILE).exists():
+            self._read_manifest()
+        elif self.root.exists() and any(self.root.iterdir()):
+            msg = "HnswLite index has no identity manifest; rebuild without --skip-drop-old"
+            raise ValueError(msg)
+        else:
+            self.root.mkdir(parents=True, exist_ok=True)
             self._write_manifest(built=False, has_mmap=False)
+        (self.root / CHUNK_DIR).mkdir(parents=True, exist_ok=True)
 
     def _read_manifest(self) -> dict:
-        path = self.root / MANIFEST_FILE
-        if not path.exists():
-            return {"built": False, "has_mmap": False}
-        return json.loads(path.read_text())
+        try:
+            manifest = json.loads((self.root / MANIFEST_FILE).read_text())
+        except (OSError, ValueError) as exc:
+            msg = "HnswLite identity manifest is unreadable; rebuild without --skip-drop-old"
+            raise ValueError(msg) from exc
+        if not isinstance(manifest, dict) or manifest.get("identity") != self._identity:
+            msg = "HnswLite dataset or build settings do not match; rebuild without --skip-drop-old"
+            raise ValueError(msg)
+        built = manifest.get("built")
+        has_mmap = manifest.get("has_mmap")
+        if type(built) is not bool or type(has_mmap) is not bool:
+            msg = "HnswLite saved index manifest is malformed; rebuild without --skip-drop-old"
+            raise ValueError(msg)
+        index_present = (self.root / INDEX_FILE).is_file()
+        mmap_present = (self.root / MMAP_FILE).is_file()
+        if index_present != built or (built and has_mmap and not mmap_present) or (not built and mmap_present):
+            msg = "HnswLite saved index is incomplete; rebuild without --skip-drop-old"
+            raise ValueError(msg)
+        return manifest
 
     def _write_manifest(self, *, built: bool, has_mmap: bool) -> None:
         tmp = self.root / f"{MANIFEST_FILE}.{uuid.uuid4().hex}.tmp"
         payload = {
+            "identity": self._identity,
             "built": built,
             "has_mmap": has_mmap,
-            "dim": self.dim,
-            "with_scalar_labels": self.with_scalar_labels,
-            "range_filter_field": self._range_filter_field,
-            "build": self.case_config.index_param(),
         }
         try:
             tmp.write_text(json.dumps(payload, sort_keys=True) + "\n")
@@ -128,10 +159,10 @@ class HnswLite(VectorDB):
         try:
             manifest = self._read_manifest()
             self._compiled_filter = self._compile_filter(hl, self._active_filter_spec)
-            if manifest.get("built"):
+            if manifest["built"]:
                 use_mmap = (
                     self._compiled_filter is None
-                    and manifest.get("has_mmap", False)
+                    and manifest["has_mmap"]
                     and (self.root / MMAP_FILE).is_file()
                     and hasattr(hl.HnswIndex, "open_mmap")
                 )
@@ -176,6 +207,9 @@ class HnswLite(VectorDB):
         **kwargs,
     ) -> tuple[int, Exception | None]:
         try:
+            if self._read_manifest()["built"]:
+                msg = "HnswLite cannot insert into a saved index; rebuild without --skip-drop-old"
+                raise ValueError(msg)  # noqa: TRY301
             vectors = np.asarray(embeddings, dtype=np.float32)
             ids = np.asarray(metadata, dtype=np.uint64)
             if vectors.ndim != 2 or vectors.shape != (len(ids), self.dim):
@@ -263,10 +297,11 @@ class HnswLite(VectorDB):
     def optimize(self, data_size: int | None = None):
         import hnsw_lite_lib as hl
 
+        manifest = self._read_manifest()
         chunk_dir = self.root / CHUNK_DIR
         names = sorted(p.name[: -len(".ids.npy")] for p in chunk_dir.glob("*.ids.npy") if ".tmp." not in p.name)
         if not names:
-            if self._read_manifest().get("built"):
+            if manifest["built"]:
                 return
             msg = "no inserted vectors to build the HnswLite index from"
             raise RuntimeError(msg)

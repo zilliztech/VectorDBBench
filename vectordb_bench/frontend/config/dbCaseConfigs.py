@@ -4258,7 +4258,6 @@ CASE_CONFIG_MAP = {
         CaseLabel.Performance: WarmPerformanceConfig,
     },
     DB.HnswLite: {
-        CaseLabel.Load: HnswLiteLoadConfig,
         CaseLabel.Performance: HnswLitePerformanceConfig,
     },
     DB.Milvus: {
