@@ -78,11 +78,12 @@ class DB(Enum):
     Adbpg = "AnalyticDB for PostgreSQL"
     HouyiDB = "HouyiDB"
     Databend = "Databend"
+    HnswLite = "HnswLite"
 
     def supports_case_label(self, label: "CaseLabel") -> bool:
         from ..cases import CaseLabel
 
-        return self != DB.Warm or label == CaseLabel.Performance
+        return self not in {DB.Warm, DB.HnswLite} or label == CaseLabel.Performance
 
     @property
     def init_cls(self) -> type[VectorDB]:  # noqa: PLR0911, PLR0912, C901, PLR0915
@@ -318,6 +319,11 @@ class DB(Enum):
             from .databend.databend import Databend
 
             return Databend
+
+        if self == DB.HnswLite:
+            from .hnsw_lite.hnsw_lite import HnswLite
+
+            return HnswLite
 
         if self == DB.Pinot:
             from .pinot.pinot import Pinot
@@ -607,6 +613,11 @@ class DB(Enum):
 
             return DatabendConfig
 
+        if self == DB.HnswLite:
+            from .hnsw_lite.config import HnswLiteConfig
+
+            return HnswLiteConfig
+
         msg = f"Unknown DB: {self.name}"
         raise ValueError(msg)
 
@@ -873,6 +884,11 @@ class DB(Enum):
             from .databend.config import DatabendIndexConfig
 
             return DatabendIndexConfig
+
+        if self == DB.HnswLite:
+            from .hnsw_lite.config import HnswLiteIndexConfig
+
+            return HnswLiteIndexConfig
 
         # DB.Pinecone, DB.Redis
         return EmptyDBCaseConfig

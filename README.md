@@ -99,6 +99,7 @@ All the database client supported
 | volc_mysql               | `pip install vectordb-bench[volc_mysql]`    |
 | adbpg                    | `pip install vectordb-bench[adbpg]`         |
 | databend                 | `pip install vectordb-bench[databend]`      |
+| hnsw_lite                | `pip install vectordb-bench[hnsw_lite]`     |
 
 ### Run
 
