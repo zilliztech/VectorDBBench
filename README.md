@@ -77,6 +77,7 @@ All the database client supported
 | valkey                   | `pip install vectordb-bench[valkey]`        |
 | memorydb                 | `pip install vectordb-bench[memorydb]`      |
 | kividb                   | `pip install vectordb-bench[kividb]`        |
+| yellowphoenixone         | no extra deps (local engine binaries)       |
 | chromadb                 | `pip install vectordb-bench[chromadb]`      |
 | cockroachdb              | `pip install vectordb-bench[cockroachdb]`   |
 | awsopensearch            | `pip install vectordb-bench[opensearch]` |
