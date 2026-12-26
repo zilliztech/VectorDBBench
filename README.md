@@ -37,9 +37,11 @@ includes all 24 VIBE HDF5 datasets and VDBBench multimodal Parquet datasets at
 
 ```shell
 vectordbbench milvushnsw \
+  --uri http://localhost:19530 \
+  --m 16 --ef-construction 128 --ef-search 128 \
   --case-type Performance \
   --dataset-name glove-200-cosine \
-  --k 100
+  --k 100 --dry-run
 ```
 
 See the [Hugging Face datasets release note](docs/release/2026-09-hugging-face-datasets.md)
@@ -1276,6 +1278,31 @@ We've developed lots of comprehensive benchmark cases to test vector databases' 
 - **Large Dataset:** Similar to the XLarge Dataset case, but uses a slightly smaller dataset (10M-1024dim, 10M-768dim, 5M-1536dim).
 - **Medium Dataset:** A case using a medium dataset (1M-1024dim, 1M-768dim, 500K-1536dim).
 - **Small Dataset:** For development (100K-768dim, 50K-1536dim).
+
+##### Choosing a 768-dimensional search dataset
+
+To preview a small development run, select the registered 100K Cohere dataset by name.
+Quote the label so the shell passes it as one argument. The command prints the
+task configuration. Remove `--dry-run` to run it against your test instance.
+
+```shell
+vectordbbench milvushnsw \
+  --uri http://localhost:19530 \
+  --m 16 --ef-construction 128 --ef-search 128 \
+  --case-type Performance \
+  --dataset-name "Small Cohere (768dim, 100K)" \
+  --k 100 --dry-run
+```
+
+The 768 in a preset name identifies the vector dimension. The 100M preset uses
+a different corpus from the 1M and 10M presets.
+
+| Corpus | Vectors | CLI options for unfiltered search |
+|---|---:|---|
+| Cohere | 100K | `--case-type Performance --dataset-name "Small Cohere (768dim, 100K)"` |
+| Cohere | 1M | `--case-type Performance768D1M` |
+| Cohere | 10M | `--case-type Performance768D10M` |
+| LAION | 100M | `--case-type Performance768D100M` |
 
 ##### LAION-100M Large-TopK
 
