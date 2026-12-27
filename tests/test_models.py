@@ -180,6 +180,29 @@ def test_large_topk_metrics_round_trip_and_convert_serial_p50(tmp_path: Path):
     assert metrics.payload_estimated_bytes_per_query == 3_092_000_000
 
 
+def test_rest_formatter_preserves_streaming_stage_context():
+    stages = {
+        "st_ideal_insert_duration": 45,
+        "st_search_stage_list": [50, 100],
+        "st_search_time_list": [22.75, 46.125],
+        "st_max_qps_list_list": [0.0, 105.5],
+        "st_recall_list": [0.0, 0.9],
+        "st_recall_p1_list": [None, 0.7],
+        "st_ndcg_list": [0.0, 0.85],
+        "st_serial_latency_p99_list": [0.0, 0.012],
+        "st_serial_latency_p95_list": [0.0, 0.01],
+        "st_conc_failed_rate_list": [0.0, 0.1],
+        "st_conc_num_list_list": [[], [1, 2]],
+        "st_conc_qps_list_list": [[], [80.0, 105.5]],
+        "st_conc_latency_p99_list_list": [[], [0.01, 0.02]],
+        "st_conc_latency_p95_list_list": [[], [0.009, 0.018]],
+        "st_conc_latency_avg_list_list": [[], [0.005, 0.01]],
+    }
+    result = _large_topk_test_result(Metric(**stages))
+    [formatted] = format_results([result], task_label="large-topk")
+    assert {key: formatted[key] for key in stages} == stages
+
+
 def test_rest_formatter_exports_large_topk_metrics():
     test_result = _large_topk_test_result(
         Metric(
