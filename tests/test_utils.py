@@ -53,6 +53,18 @@ class TestUtils:
     def test_recall_does_not_count_duplicate_backend_ids_twice(self):
         assert calc_recall(4, [1, 2, 3, 4], [1, 1, 2, 9]) == 0.5
 
+    def test_recall_uses_the_same_top_k_reference_as_vector_metrics(self):
+        ground_truth = [10, 20, 30, 40]
+        got = [30, 10]
+        expected, _, _ = metric.calc_vector_metrics(2, ground_truth, got)
+        assert expected == 0.5
+        assert calc_recall(2, iter(ground_truth), iter(got)) == expected
+
+    def test_recall_leaves_the_reference_tail_unread(self):
+        ground_truth = iter([1, 2, 3])
+        assert calc_recall(2, ground_truth, [2, 1]) == 1.0
+        assert next(ground_truth) == 3
+
     def test_recall_does_not_use_linear_list_membership(self):
         ground_truth = NoLinearContains([1, 2, 3, 4])
 

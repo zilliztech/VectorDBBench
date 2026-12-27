@@ -121,7 +121,7 @@ def calc_recall(count: int, ground_truth: Iterable[int], got: Iterable[int]) -> 
     if count <= 0:
         return 0.0
 
-    ground_truth_ids = set(ground_truth)
+    ground_truth_ids = set(islice(ground_truth, count))
     hits = {result for result in islice(got, count) if result in ground_truth_ids}
     return len(hits) / count
 
