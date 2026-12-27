@@ -168,6 +168,7 @@ class QdrantLocal(VectorDB):
         assert self.client is not None
         assert len(embeddings) == len(metadata)
         insert_count = 0
+        error = None
 
         # disable indexing for quick insertion
         self.client.update_collection(
@@ -184,18 +185,23 @@ class QdrantLocal(VectorDB):
                     wait=True,
                     points=Batch(ids=ids, payloads=payloads, vectors=vectors),
                 )
-                insert_count += QDRANT_BATCH_SIZE
-            # enable indexing after insertion
-            self.client.update_collection(
-                collection_name=self.collection_name,
-                optimizer_config=OptimizersConfigDiff(indexing_threshold=100),
-            )
-
+                insert_count += len(ids)
         except Exception as e:
             log.info(f"Failed to insert data, {e}")
-            return insert_count, e
-        else:
-            return insert_count, None
+            error = e
+        finally:
+            # A failed upsert must not leave indexing disabled for subsequent searches.
+            try:
+                self.client.update_collection(
+                    collection_name=self.collection_name,
+                    optimizer_config=OptimizersConfigDiff(indexing_threshold=100),
+                )
+            except Exception as e:
+                log.exception("Failed to re-enable Qdrant indexing")
+                if error is None:
+                    error = e
+
+        return insert_count, error
 
     def search_embedding(
         self,
