@@ -141,16 +141,21 @@ class MultiProcessingSearchRunner:
         count, total_dur, latencies, _ = self._search_with_finish_time(test_data, q, cond)
         return count, total_dur, latencies
 
+    @staticmethod
+    def _wait_for_start(q: mp.Queue, cond: mp.Condition) -> None:
+        # Once the last worker signals readiness, the coordinator can notify immediately.
+        # Hold the condition until wait() registers this worker and releases the lock.
+        with cond:
+            q.put(1)
+            cond.wait()
+
     def _search_with_finish_time(
         self,
         test_data: list[list[float]],
         q: mp.Queue,
         cond: mp.Condition,
     ) -> tuple[int, float, list[float], float]:
-        # sync all process
-        q.put(1)
-        with cond:
-            cond.wait()
+        self._wait_for_start(q, cond)
 
         # NOTE: Zvec allows multiple read-only opens, or one read-write open.
         # Use prepare_filter to switch to read-only mode.
@@ -436,10 +441,7 @@ class MultiProcessingSearchRunner:
             int: failed query vectors count (requests for full-text search)
             dict: latency statistics with p99, p95, p50, avg, count (computed via HDR Histogram)
         """
-        # sync all process
-        q.put(1)
-        with cond:
-            cond.wait()
+        self._wait_for_start(q, cond)
 
         with self.db.init():
             self.db.prepare_filter(self.filters)
