@@ -1,11 +1,32 @@
 import logging
 from contextlib import contextmanager, nullcontext
+from functools import partial
+from threading import Condition, Lock
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from vectordb_bench.backend.runner import mp_runner
+
+
+@pytest.mark.parametrize("worker", ["search", "search_by_dur"])
+def test_worker_holds_start_lock_when_announcing_readiness(worker: str) -> None:
+    db = SimpleNamespace(supports_payload_profile=lambda _profile: True)
+    runner = mp_runner.MultiProcessingSearchRunner(db, [[0.0]])
+    run = runner.search if worker == "search" else partial(runner.search_by_dur, 1)
+    lock = Lock()
+    cond = Condition(lock)
+    ready = MagicMock()
+
+    def announce(_token: int) -> None:
+        assert lock.locked(), "The coordinator could notify before this worker starts waiting"
+
+    ready.put.side_effect = announce
+    # Stop at the barrier without waiting for another process or starting a database.
+    with patch.object(cond, "wait", side_effect=TimeoutError), pytest.raises(TimeoutError):
+        run(runner.test_data, ready, cond)
+    ready.put.assert_called_once_with(1)
 
 
 def test_worker_records_finish_before_client_teardown(monkeypatch: pytest.MonkeyPatch) -> None:
