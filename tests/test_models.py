@@ -53,6 +53,16 @@ def test_case_config_rejects_payload_for_non_performance_case():
         )
 
 
+@pytest.fixture
+def result_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    # Exercise the bundled formats without reading or overwriting a user's runs.
+    source = Path(__file__).resolve().parents[1] / "vectordb_bench" / "results"
+    files = sorted(source.rglob("result*.json"))
+    assert files
+    monkeypatch.setattr(config, "RESULTS_LOCAL_DIR", tmp_path)
+    return files
+
+
 class TestModels:
     @pytest.mark.skip("runs locally")
     def test_test_result(self):
@@ -69,39 +79,29 @@ class TestModels:
         test_result = TestResult(run_id=10000, results=[result])
         test_result.flush()
 
-        with pytest.raises(ValueError):
-            result = TestResult.read_file("nosuchfile.json")
+    def test_missing_result_file(self, tmp_path: Path):
+        with pytest.raises(ValueError, match="No such file"):
+            TestResult.read_file(tmp_path / "nosuchfile.json")
 
-    def test_test_result_read_write(self):
-        result_dir = config.RESULTS_LOCAL_DIR
-        for json_file in result_dir.rglob("result*.json"):
+    def test_test_result_read_write(self, result_files: list[Path], tmp_path: Path):
+        for json_file in result_files:
             res = TestResult.read_file(json_file)
             res.flush()
+        assert list(tmp_path.rglob("result*.json"))
 
-    def test_test_result_merge(self):
-        result_dir = config.RESULTS_LOCAL_DIR
-        all_results = []
+    def test_test_result_merge(self, result_files: list[Path], tmp_path: Path):
+        inputs = [TestResult.read_file(path) for path in result_files]
+        cases = [case for result in inputs for case in result.results]
+        merged = TestResult(run_id=inputs[0].run_id, task_label="standard", results=cases)
+        merged.flush()
 
-        first_result = None
-        for json_file in result_dir.glob("*.json"):
-            res = TestResult.read_file(json_file)
+        written = [TestResult.read_file(path) for path in tmp_path.rglob("result*.json")]
+        assert written
+        assert all(result.run_id == merged.run_id for result in written)
+        assert sum(len(result.results) for result in written) == len(cases)
 
-            for cr in res.results:
-                all_results.append(cr)
-
-            if not first_result:
-                first_result = res
-
-        tr = TestResult(
-            run_id=first_result.run_id,
-            task_label="standard",
-            results=all_results,
-        )
-        tr.flush()
-
-    def test_test_result_display(self):
-        result_dir = config.RESULTS_LOCAL_DIR
-        for json_file in result_dir.rglob("result*.json"):
+    def test_test_result_display(self, result_files: list[Path]):
+        for json_file in result_files:
             log.info(json_file)
             res = TestResult.read_file(json_file)
             res.display()
