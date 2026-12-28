@@ -1,5 +1,5 @@
 from abc import abstractmethod
-from typing import NotRequired, TypedDict
+from typing import ClassVar, NotRequired, TypedDict
 
 from pydantic import BaseModel, SecretStr
 
@@ -17,8 +17,11 @@ class ClickhouseConfigDict(TypedDict):
 
 
 class ClickhouseConfig(DBConfig):
+    # A stock ClickHouse `default` user has no password.
+    _extra_empty_skip: ClassVar[frozenset[str]] = frozenset({"password"})
+
     user: str = "clickhouse"
-    password: SecretStr
+    password: SecretStr = SecretStr("")
     host: str = "localhost"
     port: int = 8123
     db_name: str = "default"
