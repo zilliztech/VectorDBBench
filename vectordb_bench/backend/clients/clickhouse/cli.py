@@ -52,7 +52,7 @@ def Clickhouse(**parameters: Unpack[ClickhouseHNSWTypedDict]):
         db_config=ClickhouseConfig(
             db_label=parameters["db_label"],
             user=parameters["user"],
-            password=SecretStr(parameters["password"]) if parameters["password"] else None,
+            password=SecretStr(parameters["password"] or ""),
             host=parameters["host"],
             port=parameters["port"],
             secure=parameters["ssl"],
