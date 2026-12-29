@@ -61,7 +61,7 @@ test = [
 restful         = [ "flask" ]
 qdrant          = [ "qdrant-client" ]
 pinecone        = [ "pinecone" ]
-weaviate        = [ "weaviate-client" ]
+weaviate        = [ "weaviate-client>=3.26.7,<4" ]
 elastic         = [ "elasticsearch" ]
 # For elastic and aliyun_elasticsearch
 
