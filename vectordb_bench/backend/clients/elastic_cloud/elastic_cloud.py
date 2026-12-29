@@ -9,6 +9,7 @@ from vectordb_bench.backend.filter import Filter, FilterOp
 from vectordb_bench.backend.payload import PayloadProfile
 
 from ..api import VectorDB
+from ..elasticsearch_compatible import elastic_knn_serializer
 from .config import ElasticCloudFtsConfig, ElasticCloudIndexConfig
 
 for logger in ("elasticsearch", "elastic_transport"):
@@ -77,7 +78,7 @@ class ElasticCloud(VectorDB):
         """connect to elasticsearch"""
         from elasticsearch import Elasticsearch
 
-        self.client = Elasticsearch(**self.db_config, request_timeout=180)
+        self.client = Elasticsearch(**self.db_config, request_timeout=180, serializer=elastic_knn_serializer())
 
         yield
         self.client = None

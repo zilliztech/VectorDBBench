@@ -12,6 +12,7 @@ from vectordb_bench.backend.filter import Filter, FilterOp
 from vectordb_bench.backend.payload import PayloadProfile
 
 from ..api import VectorDB
+from ..elasticsearch_compatible import opensearch_knn_serializer
 from .config import OSSOpenSearchFtsConfig, OSSOpenSearchIndexConfig, OSSOS_Engine
 
 log = logging.getLogger(__name__)
@@ -435,7 +436,7 @@ class OSSOpenSearch(VectorDB):
     @contextmanager
     def init(self) -> None:
         """Connect to OpenSearch"""
-        self.client = OpenSearch(**self.db_config)
+        self.client = OpenSearch(**self.db_config, serializer=opensearch_knn_serializer())
 
         yield
         self.client = None

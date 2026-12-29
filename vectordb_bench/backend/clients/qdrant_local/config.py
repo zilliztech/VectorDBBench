@@ -1,15 +1,17 @@
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 
 from ..api import DBCaseConfig, DBConfig, MetricType
 
 
 class QdrantLocalConfig(DBConfig):
     url: SecretStr
+    grpc_port: int | None = Field(default=None, ge=1, le=65535)
 
     def to_dict(self) -> dict:
-        return {
-            "url": self.url.get_secret_value(),
-        }
+        config = {"url": self.url.get_secret_value()}
+        if self.grpc_port is not None:
+            config.update(prefer_grpc=True, grpc_port=self.grpc_port)
+        return config
 
 
 class QdrantLocalIndexConfig(BaseModel, DBCaseConfig):

@@ -2,7 +2,7 @@ grpcio==1.66.2
 grpcio-tools==1.66.2
 qdrant-client
 pinecone
-weaviate-client
+weaviate-client>=3.26.7,<4
 elasticsearch==8.16.0
 opensearch-py
 boto3

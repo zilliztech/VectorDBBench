@@ -134,14 +134,11 @@ class WeaviateCloud(VectorDB):
         filters: dict | None = None,
         timeout: int | None = None,
     ) -> list[int]:
-        """Perform a search on a query embedding and return results with distance.
-        Should call self.init() first.
-        """
-        assert self.client.schema.exists(self.collection_name)
+        """Return ordered keys. Collection setup already verified the schema."""
+        assert self.client is not None
 
         query_obj = (
             self.client.query.get(self.collection_name, [self._scalar_field])
-            .with_additional("distance")
             .with_near_vector({"vector": query})
             .with_limit(k)
         )

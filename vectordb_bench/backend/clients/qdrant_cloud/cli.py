@@ -17,6 +17,10 @@ class QdrantTypedDict(CommonTypedDict):
         str,
         click.option("--url", type=str, help="URL connection string", required=True),
     ]
+    grpc_port: Annotated[
+        int | None,
+        click.option("--grpc-port", type=click.IntRange(1, 65535), help="Enable gRPC on this port (usually 6334)"),
+    ]
     api_key: Annotated[
         str | None,
         click.option("--api-key", type=str, help="API key for authentication", required=False),
@@ -31,6 +35,7 @@ def QdrantCloud(**parameters: Unpack[QdrantTypedDict]):
     config_params = {
         "db_label": parameters["db_label"],
         "url": SecretStr(parameters["url"]),
+        "grpc_port": parameters["grpc_port"],
     }
 
     config_params["api_key"] = SecretStr(parameters["api_key"]) if parameters["api_key"] else None

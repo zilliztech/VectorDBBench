@@ -19,6 +19,10 @@ class QdrantLocalTypedDict(CommonTypedDict):
         str,
         click.option("--url", type=str, help="Qdrant url", required=True),
     ]
+    grpc_port: Annotated[
+        int | None,
+        click.option("--grpc-port", type=click.IntRange(1, 65535), help="Enable gRPC on this port (usually 6334)"),
+    ]
     on_disk: Annotated[
         bool,
         click.option("--on-disk", type=bool, default=False, help="Store the vectors and the HNSW index on disk"),
@@ -51,7 +55,7 @@ def QdrantLocal(**parameters: Unpack[QdrantLocalTypedDict]):
 
     run(
         db=DBTYPE,
-        db_config=QdrantLocalConfig(url=SecretStr(parameters["url"])),
+        db_config=QdrantLocalConfig(url=SecretStr(parameters["url"]), grpc_port=parameters["grpc_port"]),
         db_case_config=QdrantLocalIndexConfig(
             on_disk=parameters["on_disk"],
             m=parameters["m"],

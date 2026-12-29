@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Any
 
 from vespa import application
@@ -103,9 +103,14 @@ class Vespa(VectorDB):
         self.client = application.Vespa(self.db_config["url"], port=self.db_config["port"])
         self._reset_fts_feed_client()
         try:
-            yield
+            # Reuse the HTTP connection and skip pyvespa's per-query JSON + gzip pass for dense vectors.
+            dense = not self._is_fts and self.case_config.quantization_type == "none"
+            session = self.client.syncio(compress=False) if dense else nullcontext(self.client)
+            with session as self._query_client:
+                yield
             self._finish_fts_feed_client()
         finally:
+            self._query_client = None
             self._cleanup_fts_feed_client()
             self.client = None
 
@@ -114,6 +119,7 @@ class Vespa(VectorDB):
         # Multiprocessing search uses spawn, so DB instances are pickled before
         # workers run. Vespa client and feed-client handles are process-local.
         state.pop("client", None)
+        state.pop("_query_client", None)
         state.pop("_feed_proc", None)
         state.pop("_feed_stdout_file", None)
         state.pop("_feed_stderr_file", None)
@@ -123,6 +129,7 @@ class Vespa(VectorDB):
     def __setstate__(self, state: dict):
         self.__dict__.update(state)
         self.client = None
+        self._query_client = None
         self._feed_proc = None
         self._feed_stdout_file = None
         self._feed_stderr_file = None
@@ -352,11 +359,12 @@ class Vespa(VectorDB):
         Returns:
             list[int]: list of k most similar embeddings IDs to the query embedding.
         """
-        assert self.client is not None
+        assert self._query_client is not None
 
         ef = self.case_config.ef
         extra_ef = max(0, ef - k)
-        embedding_field = "embedding" if self.case_config.quantization_type == "none" else "embedding_binary"
+        ranking = self.case_config.quantization_type
+        embedding_field = "embedding" if ranking == "none" else "embedding_binary"
 
         yql = (
             f"select id from {self.schema_name} where "
@@ -371,11 +379,9 @@ class Vespa(VectorDB):
         if prepared_filter:
             yql += f" and {prepared_filter}"
 
-        query_embedding = query if self.case_config.quantization_type == "none" else util.binarize_tensor(query)
-
-        ranking = self.case_config.quantization_type
-
-        result = self.client.query({"yql": yql, "input.query(query_embedding)": query_embedding, "ranking": ranking})
+        query_embedding = query if ranking == "none" else util.binarize_tensor(query)
+        body = {"yql": yql, "input.query(query_embedding)": query_embedding, "ranking": ranking}
+        result = self._query_client.query(body)
         return [child["fields"]["id"] for child in result.get_json()["root"]["children"]]
 
     def search_documents(

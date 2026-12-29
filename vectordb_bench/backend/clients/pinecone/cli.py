@@ -22,6 +22,10 @@ class PineconeTypedDict(TypedDict):
         str,
         click.option("--index-name", type=str, help="Pinecone index name", required=True),
     ]
+    grpc_search: Annotated[
+        bool,
+        click.option("--grpc-search", is_flag=True, help="Use gRPC for search (Pinecone SDK 9+, useful for vectors)"),
+    ]
     version: Annotated[
         str,
         click.option("--version", type=str, help="Database version", default="", show_default=True),
@@ -43,6 +47,7 @@ def Pinecone(**parameters: Unpack[PineconeIndexTypedDict]):
             version=parameters["version"],
             api_key=SecretStr(parameters["api_key"]),
             index_name=parameters["index_name"],
+            grpc_search=parameters["grpc_search"],
         ),
         db_case_config=EmptyDBCaseConfig(),
         **parameters,
