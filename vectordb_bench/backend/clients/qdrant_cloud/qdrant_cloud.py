@@ -27,6 +27,7 @@ from vectordb_bench.backend.clients.qdrant_cloud.config import QdrantIndexConfig
 from vectordb_bench.backend.filter import Filter, FilterOp
 
 from ..api import VectorDB
+from ..qdrant_search import query_ids
 
 log = logging.getLogger(__name__)
 
@@ -210,7 +211,8 @@ class QdrantCloud(VectorDB):
         """
         assert self.qdrant_client is not None
 
-        points_res = self.qdrant_client.query_points(
+        return query_ids(
+            self.qdrant_client,
             collection_name=self.collection_name,
             query=query,
             limit=k,
@@ -219,10 +221,6 @@ class QdrantCloud(VectorDB):
             with_payload=self.db_case_config.with_payload,
             timeout=timeout,
         )
-
-        res = points_res.points
-
-        return [r.id for r in res]
 
     def prepare_filter(self, filters: Filter):
         if filters.type == FilterOp.NonFilter:

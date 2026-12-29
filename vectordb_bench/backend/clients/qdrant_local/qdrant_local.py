@@ -20,6 +20,7 @@ from qdrant_client.http.models import (
 )
 
 from ..api import VectorDB
+from ..qdrant_search import query_ids
 from .config import QdrantLocalIndexConfig
 
 log = logging.getLogger(__name__)
@@ -221,13 +222,12 @@ class QdrantLocal(VectorDB):
                     ),
                 ],
             )
-        res = self.client.query_points(
+        return query_ids(
+            self.client,
             collection_name=self.collection_name,
             query=query,
             limit=k,
             query_filter=f,
             search_params=SearchParams(**self.search_parameter),
             timeout=timeout,
-        ).points
-
-        return [result.id for result in res]
+        )

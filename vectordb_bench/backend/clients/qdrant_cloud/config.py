@@ -1,6 +1,6 @@
 from typing import ClassVar, TypeVar
 
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 
 from ..api import DBCaseConfig, DBConfig, MetricType
 
@@ -14,18 +14,15 @@ class QdrantConfig(DBConfig):
 
     url: SecretStr
     api_key: SecretStr | None = None
+    grpc_port: int | None = Field(default=None, ge=1, le=65535)
 
     def to_dict(self) -> dict:
-        api_key_value = self.api_key.get_secret_value() if self.api_key else None
-        if api_key_value:
-            return {
-                "url": self.url.get_secret_value(),
-                "api_key": api_key_value,
-                "prefer_grpc": True,
-            }
-        return {
-            "url": self.url.get_secret_value(),
-        }
+        config = {"url": self.url.get_secret_value()}
+        if self.api_key:
+            config.update(api_key=self.api_key.get_secret_value(), prefer_grpc=True)
+        if self.grpc_port is not None:
+            config.update(prefer_grpc=True, grpc_port=self.grpc_port)
+        return config
 
 
 class QdrantIndexConfig(BaseModel, DBCaseConfig):
