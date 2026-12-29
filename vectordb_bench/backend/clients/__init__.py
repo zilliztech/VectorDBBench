@@ -72,6 +72,7 @@ class DB(Enum):
     Lindorm = "Lindorm"
     VectorChord = "VectorChord"
     PolarDB = "PolarDB"
+    PolarDBX = "PolarDBX"
     Pinot = "Pinot"
     SeekDB = "SeekDB"
     VolcMySQL = "VolcMySQL"
@@ -318,6 +319,11 @@ class DB(Enum):
             from .databend.databend import Databend
 
             return Databend
+
+        if self == DB.PolarDBX:
+            from .polardbx.polardbx import PolarDBX
+
+            return PolarDBX
 
         if self == DB.Pinot:
             from .pinot.pinot import Pinot
@@ -577,6 +583,11 @@ class DB(Enum):
 
             return PolarDBConfig
 
+        if self == DB.PolarDBX:
+            from .polardbx.config import PolarDBXConfig
+
+            return PolarDBXConfig
+
         if self == DB.Pinot:
             from .pinot.config import PinotConfig
 
@@ -795,6 +806,11 @@ class DB(Enum):
             from .polardb.config import _polardb_case_config
 
             return _polardb_case_config.get(index_type)
+
+        if self == DB.PolarDBX:
+            from .polardbx.config import _polardbx_case_config
+
+            return _polardbx_case_config.get(index_type or IndexType.HNSW)
 
         if self == DB.Doris:
             from .doris.config import DorisCaseConfig

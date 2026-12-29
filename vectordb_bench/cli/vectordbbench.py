@@ -49,6 +49,7 @@ from ..backend.clients.polardb.cli import (
     PolarDBHNSWSQ,
 )
 from ..backend.clients.polardb_pg.cli import PolarDBPgHNSW
+from ..backend.clients.polardbx.cli import PolarDBXHNSW
 from ..backend.clients.qdrant_cloud.cli import QdrantCloud
 from ..backend.clients.qdrant_local.cli import QdrantLocal
 from ..backend.clients.redis.cli import Redis
@@ -137,6 +138,7 @@ cli.add_command(Pinot)
 cli.add_command(PolarDBHNSWFlat)
 cli.add_command(PolarDBHNSWPQ)
 cli.add_command(PolarDBHNSWSQ)
+cli.add_command(PolarDBXHNSW)
 cli.add_command(SeekDBHNSW)
 cli.add_command(VolcMySQLHNSW)
 cli.add_command(HouyiDB)

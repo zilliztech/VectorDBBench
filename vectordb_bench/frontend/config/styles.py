@@ -91,6 +91,14 @@ DB_TO_ICON.update(
         DB.VolcMySQL: DB_TO_ICON[DB.MemoryDB],
         # doris.apache.org logo.svg often fails to load in the browser
         DB.Doris: DB_TO_ICON[DB.Clickhouse],
+        DB.PolarDBX: (
+            "data:image/svg+xml;utf8,"
+            "%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E"
+            "%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2720%27%20fill=%27%23FF6A00%27/%3E"
+            "%3Ctext%20x=%2760%27%20y=%2772%27%20text-anchor=%27middle%27%20font-family=%27Arial,sans-serif%27"
+            "%20font-size=%2724%27%20font-weight=%27700%27%20fill=%27%23FFFFFF%27%3EPolarDB-X%3C/text%3E"
+            "%3C/svg%3E"
+        ),
     }
 )
 
@@ -113,6 +121,7 @@ COLOR_MAP = {
     DB.Doris.value: "#52CAA3",
     DB.Zvec.value: "#219FFF",
     DB.Warm.value: "#E8590C",
+    DB.PolarDBX.value: "#FF6A00",
 }
 
 COLORS_10 = [
