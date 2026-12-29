@@ -82,10 +82,6 @@ class ChromaClient(VectorDB):
         self, query: list[float], k: int = 100, filters: dict | None = None, timeout: int | None = None
     ) -> list[int]:
         assert self.client is not None, "Please call self.init() before"
-        if filters:
-            results = self.collection.query(
-                query_embeddings=[query], n_results=k, where={"id": {"$gt": filters.get("id")}}
-            )
-        else:
-            results = self.collection.query(query_embeddings=[query], n_results=k)
+        where = {"id": {"$gt": filters.get("id")}} if filters else None
+        results = self.collection.query(query_embeddings=[query], n_results=k, where=where, include=[])
         return [int(idx) for idx in results["ids"][0]]

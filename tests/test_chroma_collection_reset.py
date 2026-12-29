@@ -35,7 +35,11 @@ def test_drop_old_only_resets_benchmark_collection(tmp_path, allow_reset, drop_o
         with benchmark.init():
             assert benchmark.collection.count() == int(target_exists and not drop_old)
             assert benchmark.insert_embeddings([[0.0, 0.0, 1.0]], [2]) == (1, None)
-            assert benchmark.search_embedding([0.0, 0.0, 1.0], k=1) == [2]
+            with patch.object(benchmark.collection, "query", wraps=benchmark.collection.query) as query:
+                assert benchmark.search_embedding([0.0, 0.0, 1.0], k=1) == [2]
+                assert query.call_args.kwargs["include"] == []
+                assert benchmark.search_embedding([0.0, 0.0, 1.0], k=1, filters={"id": 3}) == []
+                assert query.call_args.kwargs["where"] == {"id": {"$gt": 3}}
 
     assert client.get_collection("unrelated_collection").get()["ids"] == ["99"]
 
