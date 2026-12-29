@@ -78,6 +78,7 @@ class DB(Enum):
     Adbpg = "AnalyticDB for PostgreSQL"
     HouyiDB = "HouyiDB"
     Databend = "Databend"
+    MatrixDB = "MatrixDB"
 
     def supports_case_label(self, label: "CaseLabel") -> bool:
         from ..cases import CaseLabel
@@ -344,6 +345,11 @@ class DB(Enum):
 
             return HouyiDB
 
+        if self == DB.MatrixDB:
+            from .matrixdb.matrixdb import MatrixDB
+
+            return MatrixDB
+
         msg = f"Unknown DB: {self.name}"
         raise ValueError(msg)
 
@@ -606,6 +612,11 @@ class DB(Enum):
             from .databend.config import DatabendConfig
 
             return DatabendConfig
+
+        if self == DB.MatrixDB:
+            from .matrixdb.config import MatrixDBConfig
+
+            return MatrixDBConfig
 
         msg = f"Unknown DB: {self.name}"
         raise ValueError(msg)
@@ -873,6 +884,11 @@ class DB(Enum):
             from .databend.config import DatabendIndexConfig
 
             return DatabendIndexConfig
+
+        if self == DB.MatrixDB:
+            from .matrixdb.config import MatrixDBIndexConfig, _matrixdb_case_config
+
+            return _matrixdb_case_config.get(index_type, MatrixDBIndexConfig)
 
         # DB.Pinecone, DB.Redis
         return EmptyDBCaseConfig
