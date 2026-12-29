@@ -1,3 +1,34 @@
+from typing import Any
+
+import ujson
+
+
+def elastic_knn_serializer():
+    from elasticsearch.serializer import JsonSerializer
+
+    class KnnSerializer(JsonSerializer):
+        def json_dumps(self, data: Any) -> bytes:
+            if isinstance(data, dict) and "knn" in data:
+                text = ujson.dumps(data, default=self.default, ensure_ascii=False, escape_forward_slashes=False)
+                return text.encode()
+            return super().json_dumps(data)
+
+    return KnnSerializer()
+
+
+def opensearch_knn_serializer():
+    from opensearchpy.serializer import JSONSerializer
+
+    class KnnSerializer(JSONSerializer):
+        def dumps(self, data: Any) -> str:
+            query = data.get("query") if isinstance(data, dict) else None
+            if isinstance(query, dict) and "knn" in query:
+                return ujson.dumps(data, default=self.default, ensure_ascii=False, escape_forward_slashes=False)
+            return super().dumps(data)
+
+    return KnnSerializer()
+
+
 def build_fts_index_param(bm25_k1: float | None, bm25_b: float | None) -> dict:
     text_mapping = {"type": "text"}
     if bm25_k1 is not None or bm25_b is not None:

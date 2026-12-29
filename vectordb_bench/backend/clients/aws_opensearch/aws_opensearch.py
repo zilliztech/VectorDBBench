@@ -9,6 +9,7 @@ from vectordb_bench import config
 from vectordb_bench.backend.filter import Filter, FilterOp
 
 from ..api import VectorDB
+from ..elasticsearch_compatible import opensearch_knn_serializer
 from .config import AWSOpenSearchIndexConfig, AWSOS_Engine
 
 log = logging.getLogger(__name__)
@@ -220,7 +221,7 @@ class AWSOpenSearch(VectorDB):
     @contextmanager
     def init(self) -> None:
         """connect to opensearch"""
-        self.client = OpenSearch(**self.db_config)
+        self.client = OpenSearch(**self.db_config, serializer=opensearch_knn_serializer())
 
         yield
         self.client = None
