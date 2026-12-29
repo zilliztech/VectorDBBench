@@ -6,7 +6,7 @@ import pytest
 from vectordb_bench.backend.payload import PayloadProfile
 from vectordb_bench.backend.runner.serial_runner import SerialSearchRunner
 from vectordb_bench.backend.workload import WorkloadKind
-from vectordb_bench.metric import calc_mrr_fts, calc_ndcg_fts, calc_recall_fts
+from vectordb_bench.metric import calc_fts_metrics, calc_mrr_fts, calc_ndcg_fts, calc_recall_fts
 
 
 class FakeSearchDB:
@@ -49,6 +49,40 @@ def test_semantic_fts_metrics_use_relevance_grades():
     assert calc_recall_fts(3, qrels, got) == 1.0
     assert calc_mrr_fts(3, qrels, got) == 0.5
     assert calc_ndcg_fts(3, qrels, got) == pytest.approx(0.5869, abs=1e-4)
+
+
+def test_serial_runner_normalizes_fts_judgments_once():
+    class CountingQrels(dict):
+        passes = 0
+
+        def items(self):
+            self.passes += 1
+            return super().items()
+
+    qrels = CountingQrels({"d1": 3, "d2": 1})
+    runner = SerialSearchRunner(
+        db=FakeSearchDB(),
+        test_data=["query"],
+        ground_truth=[qrels],
+        k=3,
+        workload_kind=WorkloadKind.FULL_TEXT,
+    )
+    runner.search((runner.test_data, runner.ground_truth))
+    assert qrels.passes == 1
+
+
+def test_fts_metrics_count_a_document_once_without_compressing_ranks():
+    qrels = {"1": 3, "2": 1, "3": 0}
+    results = iter(["3", 1, "1", 2, "next"])
+    recall, ndcg, mrr = calc_fts_metrics(4, qrels, results)
+
+    assert recall == 1.0
+    assert ndcg == pytest.approx(0.639909, abs=1e-4)
+    assert mrr == 0.5
+    assert next(results) == "next"
+    assert qrels == {"1": 3, "2": 1, "3": 0}
+    assert calc_fts_metrics(1, ["1", "2"], [2]) == (0.5, 1.0, 1.0)
+    assert calc_fts_metrics(3, {"1": 0}, [1]) == (0.0, 0.0, 0.0)
 
 
 def test_serial_runner_returns_semantic_fts_metrics():
