@@ -217,25 +217,31 @@ def calc_mrr_fts(k: int, ground_truth: dict[str, int] | list[int] | list[str], g
 
 
 def calc_ndcg_fts(k: int, ground_truth: dict[str, int] | list[int] | list[str], got: list[int] | list[str]) -> float:
+    return calc_fts_metrics(k, ground_truth, got)[1]
+
+
+def calc_fts_metrics(
+    k: int,
+    ground_truth: dict[str, int] | list[int] | list[str],
+    got: Iterable[int | str],
+) -> tuple[float, float, float]:
+    """Return recall, nDCG and MRR from a single pass over ranked results."""
     gt = _positive_fts_qrels(ground_truth)
     if not gt or k <= 0:
-        return 0.0
+        return 0.0, 0.0, 0.0
 
+    relevant = len(gt)
+    ideal_dcg = sum(rel / log2(rank + 1) for rank, rel in enumerate(sorted(gt.values(), reverse=True)[:k], start=1))
     dcg = 0.0
-    seen = set()
-    for rank, raw_doc_id in enumerate(got[:k], start=1):
-        doc_id = str(raw_doc_id)
-        if doc_id in seen:
+    mrr = 0.0
+    for rank, raw_doc_id in enumerate(islice(got, k), start=1):
+        # gt is a private copy. Consuming a hit prevents double counting
+        # while duplicates still take their original positions in the ranking.
+        rel = gt.pop(str(raw_doc_id), None)
+        if rel is None:
             continue
-        seen.add(doc_id)
-        rel = gt.get(doc_id, 0)
-        if rel > 0:
-            dcg += rel / np.log2(rank + 1)
+        if not mrr:
+            mrr = 1 / rank
+        dcg += rel / log2(rank + 1)
 
-    ideal_dcg = 0.0
-    for rank, rel in enumerate(sorted(gt.values(), reverse=True)[:k], start=1):
-        ideal_dcg += rel / np.log2(rank + 1)
-
-    if ideal_dcg == 0:
-        return 0.0
-    return dcg / ideal_dcg
+    return (relevant - len(gt)) / relevant, dcg / ideal_dcg, mrr

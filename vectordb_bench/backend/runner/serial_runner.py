@@ -15,7 +15,7 @@ from vectordb_bench.backend.payload import PayloadProfile
 from vectordb_bench.backend.workload import WorkloadKind
 
 from ... import config
-from ...metric import calc_mrr_fts, calc_ndcg_fts, calc_recall_fts, calc_vector_metrics
+from ...metric import calc_fts_metrics, calc_vector_metrics
 from ...models import LoadTimeoutError
 from .. import utils
 from ..clients import api
@@ -283,15 +283,14 @@ class SerialSearchRunner:
                 if self.measure_recall and ground_truth is not None:
                     gt = next(ground_truth_iter)
                     if self._use_fts_metrics:
-                        recalls.append(calc_recall_fts(self.k, gt, results))
-                        ndcgs.append(calc_ndcg_fts(self.k, gt, results))
-                        mrrs.append(calc_mrr_fts(self.k, gt, results))
+                        recall, ndcg, mrr = calc_fts_metrics(self.k, gt, results)
+                        mrrs.append(mrr)
                     else:
                         recall, ndcg, recall_at = calc_vector_metrics(self._scored_k(gt), gt, results)
-                        recalls.append(recall)
-                        ndcgs.append(ndcg)
                         for cutoff, value in recall_at.items():
                             recall_at_samples.setdefault(cutoff, []).append(value)
+                    recalls.append(recall)
+                    ndcgs.append(ndcg)
                 else:
                     recalls.append(0)
                     ndcgs.append(0)
