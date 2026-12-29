@@ -42,6 +42,7 @@ class Pinecone(VectorDB):
     ):
         """Initialize wrapper around the milvus vector database."""
         self.index_name = db_config.get("index_name", "")
+        self.grpc_search = db_config.get("grpc_search", False)
         self.api_key = db_config.get("api_key", "")
         self.multitenant_namespace_prefix = db_config.get("multitenant_namespace_prefix", "vdbbench_mt_")
         self.multitenant_tenant_labels: list[str] = kwargs.get("multitenant_tenant_labels", [])
@@ -81,10 +82,22 @@ class Pinecone(VectorDB):
     def init(self):
         pc = pinecone.Pinecone(api_key=self.api_key)
         self.index = pc.Index(self.index_name)
-        yield
+        if not self.grpc_search:
+            yield
+            return
+        # Keep writes and readiness probes on REST for the LSN response headers.
+        if not hasattr(pc, "index"):
+            raise RuntimeError("--grpc-search requires pinecone>=9")
+        with pc.index(host=self.index.host, grpc=True) as self._grpc_index:
+            try:
+                yield
+            finally:
+                del self._grpc_index
 
     def __getstate__(self):
         state = self.__dict__.copy()
+        state.pop("index", None)
+        state.pop("_grpc_index", None)
         state.pop("_last_write_lsn_lock", None)
         state.pop("_multitenant_insert_counts_lock", None)
         return state
@@ -247,7 +260,7 @@ class Pinecone(VectorDB):
                     )
                     insert_datas.append(insert_data)
                 if tenant_labels_data is None:
-                    upsert_res = self.index.upsert(insert_datas)
+                    upsert_res = self.index.upsert(vectors=insert_datas)
                     write_lsn = self._extract_lsn(upsert_res, "x-pinecone-request-lsn")
                     if write_lsn is not None:
                         self._record_write_lsn(write_lsn)
@@ -261,7 +274,7 @@ class Pinecone(VectorDB):
                         ]
                         try:
                             upsert_res = self.index.upsert(
-                                tenant_insert_datas,
+                                vectors=tenant_insert_datas,
                                 namespace=self._namespace_for_tenant(tenant),
                             )
                         except Exception as e:
@@ -302,13 +315,14 @@ class Pinecone(VectorDB):
         pinecone_filters = self.expr
         include_metadata = payload_profile == PayloadProfile.SCALAR_LABEL
         include_values = payload_profile == PayloadProfile.VECTOR
+        index = getattr(self, "_grpc_index", self.index)
         max_retries = int(os.getenv(PINECONE_QUERY_MAX_RETRIES_ENV, PINECONE_QUERY_DEFAULT_MAX_RETRIES))
         retry_sleep = float(
             os.getenv(PINECONE_QUERY_RETRY_SLEEP_ENV, PINECONE_QUERY_DEFAULT_RETRY_SLEEP_SECONDS),
         )
         for retry_idx in range(max_retries + 1):
             try:
-                query_res = self.index.query(
+                query_res = index.query(
                     top_k=k,
                     vector=query,
                     filter=pinecone_filters,
@@ -322,11 +336,13 @@ class Pinecone(VectorDB):
                 if not self._is_rate_limited(exc) or retry_idx >= max_retries:
                     raise
                 time.sleep(retry_sleep)
-        return [int(one_res["id"]) for one_res in res]
+        if res and hasattr(res[0], "id"):
+            return [int(match.id) for match in res]
+        return [int(match["id"]) for match in res]
 
     @staticmethod
     def _is_rate_limited(exc: Exception) -> bool:
-        return getattr(exc, "status", None) == 429
+        return getattr(exc, "status", None) == 429 or getattr(exc, "status_code", None) == 429
 
     def prepare_filter(self, filters: Filter):
         if filters.type == FilterOp.NonFilter:

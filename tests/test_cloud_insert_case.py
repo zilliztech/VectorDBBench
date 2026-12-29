@@ -497,7 +497,7 @@ def test_pinecone_search_retries_rate_limited_queries(monkeypatch):
     monkeypatch.setattr("vectordb_bench.backend.clients.pinecone.pinecone.time.sleep", sleeps.append)
 
     class RateLimitError(Exception):
-        status = 429
+        status_code = 429
 
     class Index:
         calls = 0
@@ -548,7 +548,7 @@ def test_pinecone_insert_tracks_last_write_lsn():
         _response_info = {"raw_headers": {"x-pinecone-request-lsn": "123"}}
 
     class Index:
-        def upsert(self, records):
+        def upsert(self, *, vectors: list):
             return UpsertResponse()
 
     db.index = Index()
@@ -572,7 +572,7 @@ def test_pinecone_insert_keeps_highest_write_lsn():
             self._response_info = {"raw_headers": {"x-pinecone-request-lsn": lsn}}
 
     class Index:
-        def upsert(self, records):
+        def upsert(self, *, vectors: list):
             return UpsertResponse(next(responses))
 
     db.index = Index()

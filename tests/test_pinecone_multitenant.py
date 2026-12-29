@@ -11,14 +11,14 @@ class FakePineconeIndex:
     def describe_index_stats(self):
         return {"dimension": 2, "total_vector_count": 3, "namespaces": {"mt_tenant_0000": {}, "mt_tenant_0001": {}}}
 
-    def upsert(self, vectors, namespace=None):
+    def upsert(self, *, vectors: list, namespace: str | None = None):
         self.upserts.append((vectors, namespace))
         return SimpleNamespace(_response_info={"raw_headers": {"x-pinecone-request-lsn": "7"}})
 
     def query(self, **kwargs):
         self.queries.append(kwargs)
         return SimpleNamespace(
-            matches=[{"id": "11"}],
+            matches=[SimpleNamespace(id="11"), SimpleNamespace(id="3")],
             _response_info={"raw_headers": {"x-pinecone-max-indexed-lsn": "7"}},
         )
 
@@ -27,7 +27,7 @@ class FakePineconeIndex:
 
 
 class FailingPineconeIndex(FakePineconeIndex):
-    def upsert(self, vectors, namespace=None):
+    def upsert(self, *, vectors: list, namespace: str | None = None):
         self.upserts.append((vectors, namespace))
         if namespace == "mt_tenant_0001":
             raise RuntimeError("tenant upsert failed")
@@ -71,11 +71,11 @@ def test_pinecone_groups_multitenant_upsert_and_query(monkeypatch):
             metadata=[0, 1, 2],
             tenant_labels_data=["tenant_0000", "tenant_0001", "tenant_0000"],
         )
-        result = db.search_embedding([1.0, 0.0], k=1, tenant="tenant_0001")
+        result = db.search_embedding([1.0, 0.0], k=2, tenant="tenant_0001")
 
     assert count == 3
     assert err is None
-    assert result == [11]
+    assert result == [11, 3]
     assert fake_index.upserts[0][1] == "mt_tenant_0000"
     assert fake_index.upserts[1][1] == "mt_tenant_0001"
     assert fake_index.queries[-1]["namespace"] == "mt_tenant_0001"
