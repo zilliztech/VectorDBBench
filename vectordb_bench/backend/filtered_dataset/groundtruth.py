@@ -39,6 +39,22 @@ class TopK:
     boundary_ties: int  # queries whose k-th and (k+1)-th distances are equal, so another valid answer exists
 
 
+def _chunk_candidates(distances: np.ndarray, keep: int) -> np.ndarray:
+    """Select the nearest positions per row, preserving id order among ties."""
+    positions = np.empty((len(distances), keep), dtype=np.intp)
+    for out, row in zip(positions, distances, strict=True):
+        # Partition one row at a time to avoid a second full distance matrix.
+        # Only use the cutoff value. Partition can permute equidistant points.
+        cutoff = np.partition(row, keep - 1)[keep - 1]
+        if np.isnan(cutoff):
+            out[:] = np.argsort(row, kind="stable")[:keep]
+            continue
+        closer = np.flatnonzero(row < cutoff)
+        out[: len(closer)] = closer
+        out[len(closer) :] = np.flatnonzero(row == cutoff)[: keep - len(closer)]
+    return positions
+
+
 def exact_topk(
     queries: np.ndarray,
     train: np.ndarray,
@@ -66,8 +82,16 @@ def exact_topk(
         for c_start in range(0, candidate_ids.size, TRAIN_CHUNK):
             chunk_ids = candidate_ids[c_start : c_start + TRAIN_CHUNK]
             d = pairwise_distance(q, train[chunk_ids], metric_type)
+            # No chunk can contribute more than keep rows to the final result.
+            # Skip partitioning when the full chunk is already small.
+            if len(chunk_ids) > 2 * keep:
+                positions = _chunk_candidates(d, keep)
+                d = np.take_along_axis(d, positions, axis=1)
+                ids = chunk_ids[positions]
+            else:
+                ids = np.broadcast_to(chunk_ids, d.shape)
             merged_d = np.concatenate([best_d, d], axis=1)
-            merged_i = np.concatenate([best_i, np.broadcast_to(chunk_ids, d.shape)], axis=1)
+            merged_i = np.concatenate([best_i, ids], axis=1)
             order = np.argsort(merged_d, axis=1, kind="stable")[:, :keep]
             best_d = np.take_along_axis(merged_d, order, axis=1)
             best_i = np.take_along_axis(merged_i, order, axis=1)

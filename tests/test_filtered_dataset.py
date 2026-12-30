@@ -129,6 +129,30 @@ def test_exact_topk_is_independent_of_chunk_size(monkeypatch):
     assert whole.boundary_ties == chunked.boundary_ties
 
 
+def test_exact_topk_prunes_wide_chunks_without_losing_boundary_ties(monkeypatch: pytest.MonkeyPatch):
+    # A closer point at the end of each chunk displaces a tied point.
+    # A plain argpartition can pick arbitrary ids at the boundary.
+    monkeypatch.setattr(groundtruth, "TRAIN_CHUNK", 64)
+    train = np.ones((256, 1))
+    train[[126, 254]] = 0
+    mask = np.arange(len(train)) % 2 == 0
+    queries = np.array([[0.0], [1.0]])
+
+    widths = []
+    argsort = np.argsort
+
+    def track_sort(values: np.ndarray, *args, **kwargs):
+        widths.append(values.shape[-1])
+        return argsort(values, *args, **kwargs)
+
+    monkeypatch.setattr(groundtruth.np, "argsort", track_sort)
+    result = groundtruth.exact_topk(queries, train, mask, k=4, metric_type=MetricType.L2)
+    np.testing.assert_array_equal(result.ids, [[126, 254, 0, 2], [0, 2, 4, 6]])
+    np.testing.assert_array_equal(result.distances, [[0, 0, 1, 1], [0, 0, 0, 0]])
+    assert result.boundary_ties == 2
+    assert max(widths) <= 2 * (4 + 1)
+
+
 def test_fewer_matches_than_k_and_empty_filters():
     train = groundtruth.prepare_vectors(np.eye(6), MetricType.L2)
     queries = train[:2]
