@@ -29,27 +29,17 @@ def drawChart(data, st, key_prefix: str):
         drawlinechart(st, data, metric, key=key)
 
 
-def drawBestperformance(data, y, group):
-    all_filter_points = []
-    data = pd.DataFrame(data)
-    grouped = data.groupby(group)
-    for name, group_df in grouped:
-        filter_points = []
-        current_start = 0
-        for _ in range(len(group_df)):
-            if current_start >= len(group_df):
-                break
-            max_index = group_df[y].iloc[current_start:].idxmax()
-            filter_points.append(group_df.loc[max_index])
+def drawBestperformance(data: list[object] | pd.DataFrame, y: str, group: str) -> tuple[list[dict], list[dict]]:
+    frame = pd.DataFrame(data).reset_index(drop=True)
+    selected = []
+    for _, runs in frame.groupby(group):
+        # Runs are sorted by increasing recall. Repeatedly taking the first
+        # maximum of the remaining suffix keeps every tie at the running peak.
+        reverse_scores = runs[y].iloc[::-1]
+        peaks = reverse_scores.eq(reverse_scores.cummax())
+        selected.extend(reverse_scores[peaks].index[::-1])
 
-            current_start = group_df.index.get_loc(max_index) + 1
-        all_filter_points.extend(filter_points)
-
-    all_filter_df = pd.DataFrame(all_filter_points)
-    remaining_df = data[~data.isin(all_filter_df).any(axis=1)]
-    new_data = all_filter_df.to_dict(orient="records")
-    remain_data = remaining_df.to_dict(orient="records")
-    return new_data, remain_data
+    return frame.loc[selected].to_dict(orient="records"), frame.drop(index=selected).to_dict(orient="records")
 
 
 def drawlinechart(st, data: list[object], metric, key: str):
@@ -97,17 +87,18 @@ def drawlinechart(st, data: list[object], metric, key: str):
             )
         )
 
-    for item in new_remain_data:
-        fig.add_trace(
-            go.Scatter(
-                x=[item["recall"]],
-                y=[item["qps"]],
-                mode="markers",
-                name=item["db_name"],
-                marker=dict(color=color_map[item["db_name"]]),
-                showlegend=False,
+    if new_remain_data:
+        for db, runs in pd.DataFrame(new_remain_data).groupby("db_name"):
+            fig.add_trace(
+                go.Scatter(
+                    x=runs["recall"],
+                    y=runs["qps"],
+                    mode="markers",
+                    name=db,
+                    marker={"color": color_map[db]},
+                    showlegend=False,
+                )
             )
-        )
 
     fig.update_xaxes(range=xrange, title_text="Recall")
     fig.update_yaxes(range=yrange, title_text="QPS")
