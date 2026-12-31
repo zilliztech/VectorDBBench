@@ -98,7 +98,7 @@ class PgVectorIndexConfig(BaseModel, DBCaseConfig):
     def parse_metric_fun_op(self) -> LiteralString:
         if self.quantization_type == "bit":
             if self.metric_type == MetricType.JACCARD:
-                return "<%>"
+                return "<%%>"
             return "<~>"
         if self.metric_type == MetricType.L2:
             return "<->"

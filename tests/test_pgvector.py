@@ -127,6 +127,21 @@ class TestPgVectorBasic:
             results = db.search_embedding(query=embeddings[0], k=10)
         assert len(results) > 0
 
+    @pytest.mark.parametrize(("metric", "nearest"), [("JACCARD", 2), ("HAMMING", 1)])
+    def test_binary_distance_search(self, metric: str, nearest: int):
+        db = DB.PgVector.init_cls(
+            dim=6,
+            db_config={**DB_CONFIG, "table_name": "test_binary_distance"},
+            db_case_config=PgVectorHNSWConfig(
+                metric_type=metric, m=16, ef_construction=64, table_quantization_type="bit"
+            ),
+            drop_old=True,
+        )
+        with db.init():
+            db.cursor.execute("INSERT INTO test_binary_distance VALUES (1, B'100000'), (2, B'111111')")
+            db.prepare_filter(non_filter)
+            assert db.search_embedding(query=[1, 1, 1, -1, -1, -1], k=1) == [nearest]
+
     def test_db_is_not_thread_safe(self):
         db = make_db("test_thread_safe")
         assert db.thread_safe is False
