@@ -199,8 +199,12 @@ class ReadWriteRunner(MultiProcessingSearchRunner, RatedMultiThreadingInsertRunn
 
                 except Exception as e:
                     log.warning(f"Read and write error: {e}")
+                    # DB initialization or dataset iteration can fail before the insert
+                    # worker sends a signal. Shutdown cannot cancel a running q.get().
+                    if not streaming_search_future.done():
+                        q.put(None)
                     executor.shutdown(wait=True, cancel_futures=True)
-                    # raise e
+                    raise
         m.st_ideal_insert_duration = math.ceil(self.data_volume / self.insert_rate)
         log.info(f"Concurrent read write all done, results: {m}")
         return m
