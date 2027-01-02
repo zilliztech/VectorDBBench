@@ -1,4 +1,8 @@
+from concurrent.futures import Future
+from contextlib import nullcontext
+from queue import Queue
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -149,3 +153,29 @@ def test_streaming_metrics_preserve_recall_stats_and_missing_stage(monkeypatch):
     assert metrics.st_recall_p1_list == [0.1, None]
     assert metrics.st_recall_p5_list == [0.2, None]
     assert metrics.st_recall_p10_list == [0.3, None]
+
+
+def test_streaming_insert_failure_releases_waiting_search_before_shutdown(monkeypatch: pytest.MonkeyPatch):
+    queue = Queue()
+    manager = SimpleNamespace(Queue=lambda: queue)
+    monkeypatch.setattr(read_write_runner_module.mp, "Manager", lambda: nullcontext(manager))
+
+    insert, search = Future(), Future()
+    insert.set_exception(RuntimeError("database init failed"))
+    search.set_running_or_notify_cancel()
+    executor = MagicMock()
+    executor.submit.side_effect = [insert, search]
+
+    def shutdown(**_kwargs: bool):
+        # A running search cannot be cancelled. It needs the abort signal to exit.
+        assert queue.get_nowait() is None
+        search.set_result(None)
+
+    executor.shutdown.side_effect = shutdown
+    monkeypatch.setattr(
+        read_write_runner_module.concurrent.futures, "ProcessPoolExecutor", lambda **_kwargs: nullcontext(executor)
+    )
+    runner = ReadWriteRunner.__new__(ReadWriteRunner)
+    with pytest.raises(RuntimeError, match="database init failed"):
+        runner.run_read_write()
+    assert search.done()
