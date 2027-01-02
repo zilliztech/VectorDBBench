@@ -86,9 +86,11 @@ class LanceDB(VectorDB):
             try:
                 db.open_table(self.table_name)
             except Exception:
+                # A failed lookup does not prove the table is missing. Never
+                # replace existing data when reusing a benchmark collection.
                 schema = self._build_schema()
-                db.create_table(self.table_name, schema=schema, mode="overwrite")
-                log.info(f"LanceDB created table: {self.table_name} (schema: {schema})")
+                db.create_table(self.table_name, schema=schema, exist_ok=True)
+                log.info(f"LanceDB opened or created table: {self.table_name} (schema: {schema})")
 
     def _build_schema(self) -> pa.Schema:
         fields = [
