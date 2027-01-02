@@ -1,4 +1,4 @@
-"""Unit tests for LanceDB client insert semantics.
+"""Unit tests for LanceDB client table reuse and insert semantics.
 
 Focus: ConcurrentInsertRunner + thread_safe=True must not duplicate IDs when
 a multi-fragment insert commits a prefix and then fails.
@@ -7,6 +7,8 @@ a multi-fragment insert commits a prefix and then fails.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -29,6 +31,25 @@ def _make_client(tmp_path, *, batch_size: int, monkeypatch) -> LanceDB:
         collection_name="bench",
         drop_old=True,
     )
+
+
+def test_reuse_preserves_rows_after_open_error(tmp_path: Path):
+    config = {"uri": str(tmp_path / "db")}
+    case = LanceDBNoIndexConfig()
+    client = LanceDB(dim=2, db_config=config, db_case_config=case, drop_old=False)
+    with client.init():
+        assert client.insert_embeddings([[0.1, 0.2]], [42]) == (1, None)
+
+    # Fail only the initial lookup. The fallback still talks to a real table.
+    db = lancedb_module.lancedb.connect(config["uri"])
+    with (
+        patch.object(lancedb_module.lancedb, "connect", return_value=db),
+        patch.object(db, "open_table", side_effect=OSError("temporary read failure")),
+    ):
+        reused = LanceDB(dim=2, db_config=config, db_case_config=case, drop_old=False)
+
+    with reused.init():
+        assert reused.table.to_arrow().column("id").to_pylist() == [42]
 
 
 def test_insert_embeddings_partial_commit_is_non_retryable(tmp_path, monkeypatch):
